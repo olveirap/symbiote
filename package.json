@@ -1,0 +1,26 @@
+{
+  "name": "symbiote",
+  "version": "0.1.0",
+  "description": "Recursive epistemic planning, trajectory governance, verification gating, and cross-project drift reconciliation for AI coding harnesses.",
+  "keywords": [
+    "pi-package",
+    "symbiote",
+    "governance",
+    "planning",
+    "mcp",
+    "epistemic-graph"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0"
+  },
+  "peerDependencies": {
+    "@mariozechner/pi-agent-core": "*",
+    "@sinclair/typebox": "*"
+  },
+  "pi": {
+    "extensions": ["./extensions"],
+    "skills": ["./skills"],
+    "prompts": ["./prompts"]
+  }
+}

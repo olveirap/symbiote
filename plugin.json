@@ -1,0 +1,12 @@
+{
+  "name": "symbiote",
+  "version": "0.1.0",
+  "description": "Recursive 4-layer (Session -> Repository -> Project -> WorkEnvironment) epistemic governance, planning, and anti-thrashing gates.",
+  "author": {
+    "name": "olveirap",
+    "url": "https://github.com/olveirap"
+  },
+  "repository": "https://github.com/olveirap/symbiote",
+  "license": "MIT",
+  "keywords": ["symbiote", "governance", "planning", "verification", "mcp"]
+}

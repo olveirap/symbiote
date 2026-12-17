@@ -1,0 +1,19 @@
+[package]
+name = "mod_exocortex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Module 06: Abstract Exocortex Manifold & Arena Governance (Layer 6A Kernel & Layer 6B Arena Drivers)."
+
+[dependencies]
+symbiote_core = { workspace = true, features = ["std"] }
+mod_sensory_ingest = { version = "0.1.0", path = "../mod_sensory_ingest" }
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = { workspace = true, features = ["std"] }
+uuid = { workspace = true, features = ["std", "v4", "serde"] }
+ed25519-dalek = "3.0.0"
+crc32fast = "1.5.5"
+png = "0.18.1"
+qrcode = { version = "0.14.1", default-features = false }
