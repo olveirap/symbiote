@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "symbiote": {
+      "command": "symbioted",
+      "args": ["mcp-stdio"]
+    }
+  }
+}

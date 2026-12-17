@@ -1,0 +1,1114 @@
+use mod_exocortex::{
+    load_project_graph_bin, save_project_graph_bin, ActionKind, ActionVerdict,
+    ActorActionProposal, ClearanceGate, ExocortexConfig, ExocortexDirective,
+    ExocortexDriver, ExocortexHost, FederatedAlignmentReport, WorkstationArenaDriver,
+};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use symbiote_core::{
+    uuid::Uuid, ArenaScope, ArtifactNode, ArtifactRole, DomainId, GraphDelta,
+    IntentExecutionGraph, IntentLifecycleState, InvariantStatus, SessionTrajectoryDelta,
+    VerificationStatus,
+};
+
+#[derive(Clone, Debug, PartialEq)]
+enum Command {
+    Help,
+    Version,
+    Init {
+        workspace: Option<PathBuf>,
+        scope: ArenaScope,
+        parent: Option<String>,
+        arena_id: Option<String>,
+        churn_threshold: f32,
+    },
+    Inspect {
+        workspace: Option<PathBuf>,
+        json: bool,
+    },
+    McpStdio {
+        workspace: Option<PathBuf>,
+    },
+    Hook {
+        event: HookEvent,
+        workspace: Option<PathBuf>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HookEvent {
+    SessionStart,
+    PreInvocation,
+    PreToolUse,
+    PostToolUse,
+}
+
+impl HookEvent {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "session-start" | "sessionstart" => Ok(Self::SessionStart),
+            "pre-invocation" | "preinvocation" => Ok(Self::PreInvocation),
+            "pre-tool-use" | "pretooluse" => Ok(Self::PreToolUse),
+            "post-tool-use" | "posttooluse" => Ok(Self::PostToolUse),
+            other => Err(format!(
+                "Unknown hook event '{other}'. Expected session-start, pre-invocation, pre-tool-use, or post-tool-use."
+            )),
+        }
+    }
+}
+
+fn now_unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(1_700_000_000)
+}
+
+fn help_text() -> String {
+    concat!(
+        "symbioted ",
+        env!("CARGO_PKG_VERSION"),
+        " - Recursive epistemic governance daemon, MCP stdio server, and harness hook runner\n\n",
+        "USAGE:\n",
+        "  symbioted init [--workspace <path>] [--scope <session|repository|project|work_environment>] [--parent <arena_id>] [--arena-id <id>] [--churn-threshold <num>]\n",
+        "  symbioted inspect [--workspace <path>] [--json]\n",
+        "  symbioted mcp-stdio [--workspace <path>]\n",
+        "  symbioted hook <session-start|pre-invocation|pre-tool-use|post-tool-use> [--workspace <path>]\n",
+        "  symbioted --version | --help\n"
+    )
+    .to_string()
+}
+
+fn parse_args(args: &[String]) -> Result<Command, String> {
+    if args.is_empty() {
+        return Ok(Command::Help);
+    }
+    match args[0].as_str() {
+        "--help" | "-h" | "help" => Ok(Command::Help),
+        "--version" | "-V" | "version" => Ok(Command::Version),
+        "init" => parse_init_args(&args[1..]),
+        "inspect" => parse_inspect_args(&args[1..]),
+        "mcp-stdio" => Ok(Command::McpStdio {
+            workspace: parse_workspace_flag(&args[1..])?,
+        }),
+        "hook" => {
+            if args.len() < 2 {
+                return Err("Missing hook event name after 'hook'".to_string());
+            }
+            let event = HookEvent::parse(&args[1])?;
+            let workspace = parse_workspace_flag(&args[2..])?;
+            Ok(Command::Hook { event, workspace })
+        }
+        other => Err(format!("Unknown subcommand '{other}'. Run 'symbioted --help'.")),
+    }
+}
+
+fn parse_workspace_flag(args: &[String]) -> Result<Option<PathBuf>, String> {
+    let mut workspace = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--workspace" || args[i] == "-w" {
+            let val = args
+                .get(i + 1)
+                .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+            workspace = Some(PathBuf::from(val));
+            i += 2;
+        } else {
+            return Err(format!("Unexpected argument '{}'", args[i]));
+        }
+    }
+    Ok(workspace)
+}
+
+fn parse_init_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut scope = ArenaScope::Repository;
+    let mut parent = None;
+    let mut arena_id = None;
+    let mut churn_threshold = 25.0f32;
+    let mut i = 0;
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--scope" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected scope value after '--scope'".to_string())?;
+                scope = ArenaScope::from_key(val).ok_or_else(|| {
+                    format!(
+                        "Invalid scope '{val}'. Expected session, repository, project, or work_environment."
+                    )
+                })?;
+                i += 2;
+            }
+            "--parent" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected arena id after '--parent'".to_string())?;
+                parent = Some(val.clone());
+                i += 2;
+            }
+            "--arena-id" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected arena id after '--arena-id'".to_string())?;
+                arena_id = Some(val.clone());
+                i += 2;
+            }
+            "--churn-threshold" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected float after '--churn-threshold'".to_string())?;
+                churn_threshold = val
+                    .parse::<f32>()
+                    .map_err(|_| format!("Invalid '--churn-threshold' value '{val}'"))?;
+                i += 2;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for 'init'")),
+        }
+    }
+
+    Ok(Command::Init {
+        workspace,
+        scope,
+        parent,
+        arena_id,
+        churn_threshold,
+    })
+}
+
+fn parse_inspect_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut json = false;
+    let mut i = 0;
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--json" => {
+                json = true;
+                i += 1;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for 'inspect'")),
+        }
+    }
+
+    Ok(Command::Inspect { workspace, json })
+}
+
+fn resolve_workspace_root(explicit: Option<&Path>, payload_cwd: Option<&str>) -> PathBuf {
+    if let Some(p) = explicit {
+        return p.to_path_buf();
+    }
+    if let Some(cwd) = payload_cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(cwd);
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn default_arena_id(workspace: &Path) -> String {
+    workspace
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("workspace")
+        .to_string()
+}
+
+fn graph_paths(workspace: &Path) -> (PathBuf, PathBuf) {
+    let symbiote_dir = workspace.join(".symbiote");
+    (
+        symbiote_dir.join("project_graph.bin"),
+        symbiote_dir.join("active_lens.md"),
+    )
+}
+
+fn load_or_create_workspace_graph(workspace: &Path) -> IntentExecutionGraph {
+    let (graph_path, _) = graph_paths(workspace);
+    if graph_path.is_file() {
+        if let Ok(graph) = load_project_graph_bin(&graph_path) {
+            return graph;
+        }
+    }
+    IntentExecutionGraph::with_arena(
+        default_arena_id(workspace),
+        ArenaScope::Repository,
+        Some(DomainId::Architecture),
+        25.0,
+    )
+}
+
+fn build_host_and_tick(
+    workspace: &Path,
+    graph: &IntentExecutionGraph,
+    now_utc: u64,
+) -> Result<(ExocortexHost, ExocortexDirective, FederatedAlignmentReport), String> {
+    let (graph_path, lens_path) = graph_paths(workspace);
+    let driver = WorkstationArenaDriver::with_project_graph_path(Some(lens_path), graph_path);
+    let mut config = ExocortexConfig::default();
+    if graph.churn_threshold > 0.0 {
+        config.default_churn_budget = graph.churn_threshold;
+    }
+    let mut host = ExocortexHost::new(config, driver);
+    let _ = host.federation.discover_hierarchy(workspace);
+    let report = host.federation.synchronize_and_evaluate();
+    let (directive, _) = host
+        .tick_and_realize(now_utc, graph, graph.mean_convergence_eta(), None)
+        .map_err(|e| e.to_string())?;
+    Ok((host, directive, report))
+}
+
+fn run_init(
+    workspace: Option<&Path>,
+    scope: ArenaScope,
+    parent: Option<&str>,
+    arena_id: Option<&str>,
+    churn_threshold: f32,
+) -> Result<String, String> {
+    let ws = resolve_workspace_root(workspace, None);
+    let resolved_id = arena_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| default_arena_id(&ws));
+
+    let target_path = if scope == ArenaScope::Session {
+        ws.join(".symbiote")
+            .join("sessions")
+            .join(format!("{resolved_id}.bin"))
+    } else {
+        ws.join(".symbiote").join("project_graph.bin")
+    };
+
+    let mut graph = if target_path.is_file() {
+        load_project_graph_bin(&target_path).unwrap_or_else(|_| {
+            IntentExecutionGraph::with_arena(
+                resolved_id.clone(),
+                scope,
+                Some(DomainId::Architecture),
+                churn_threshold,
+            )
+        })
+    } else {
+        IntentExecutionGraph::with_arena(
+            resolved_id.clone(),
+            scope,
+            Some(DomainId::Architecture),
+            churn_threshold,
+        )
+    };
+
+    graph.arena_id = resolved_id.clone();
+    graph.arena_scope = scope;
+    if let Some(p) = parent.map(str::trim).filter(|s| !s.is_empty()) {
+        graph.parent_arena_id = Some(p.to_string());
+    }
+    graph.churn_threshold = churn_threshold.max(1.0);
+
+    save_project_graph_bin(&graph, &target_path).map_err(|e| e.to_string())?;
+
+    let (_, lens_path) = graph_paths(&ws);
+    if scope != ArenaScope::Session || !ws.join(".symbiote").join("project_graph.bin").exists() {
+        let (_, _, _) = build_host_and_tick(&ws, &graph, now_unix_seconds())?;
+    }
+
+    let summary = json!({
+        "status": "initialized",
+        "arena_id": graph.resolved_arena_id(),
+        "scope": scope.as_str(),
+        "parent_arena_id": graph.parent_arena_id,
+        "graph_path": target_path.display().to_string(),
+        "active_lens_path": lens_path.display().to_string(),
+    });
+    serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())
+}
+
+fn clearance_gate_label(gate: &ClearanceGate) -> &'static str {
+    match gate {
+        ClearanceGate::Unrestricted => "Unrestricted",
+        ClearanceGate::AdvisoryFriction => "AdvisoryFriction",
+        ClearanceGate::RequireVerification { .. } => "RequireVerification",
+        ClearanceGate::RequireTheoryReconciliation { .. } => "RequireTheoryReconciliation",
+        ClearanceGate::ReadOnlySanctuary => "ReadOnlySanctuary",
+        ClearanceGate::EmergencyHalt { .. } => "EmergencyHalt",
+    }
+}
+
+fn run_inspect(workspace: Option<&Path>, as_json: bool) -> Result<String, String> {
+    let ws = resolve_workspace_root(workspace, None);
+    let graph = load_or_create_workspace_graph(&ws);
+    let (_host, directive, report) = build_host_and_tick(&ws, &graph, now_unix_seconds())?;
+
+    if as_json {
+        let payload = json!({
+            "workspace": ws.display().to_string(),
+            "arena_id": graph.resolved_arena_id(),
+            "arena_scope": graph.arena_scope.as_str(),
+            "parent_arena_id": graph.parent_arena_id,
+            "intents": graph.intents.len(),
+            "theses": graph.theses.len(),
+            "artifacts": graph.artifacts.len(),
+            "verifications": graph.verifications.len(),
+            "mean_convergence_eta": graph.mean_convergence_eta(),
+            "mean_crystallization_theta": graph.mean_crystallization_theta(),
+            "clearance_gate": clearance_gate_label(&directive.clearance_gate),
+            "active_bottleneck": directive.active_bottleneck,
+            "federation": report,
+        });
+        return serde_json::to_string_pretty(&payload).map_err(|e| e.to_string());
+    }
+
+    let mut out = format!(
+        "Symbiote Workspace: {}\nArena: {} (scope={}, parent={})\nNodes: {} intents, {} theses, {} artifacts, {} verifications\nMetrics: eta={:.2}, theta={:.2}, gate={}\n",
+        ws.display(),
+        graph.resolved_arena_id(),
+        graph.arena_scope.as_str(),
+        graph.parent_arena_id.as_deref().unwrap_or("<none>"),
+        graph.intents.len(),
+        graph.theses.len(),
+        graph.artifacts.len(),
+        graph.verifications.len(),
+        graph.mean_convergence_eta(),
+        graph.mean_crystallization_theta(),
+        clearance_gate_label(&directive.clearance_gate),
+    );
+    if let Some(ref b) = directive.active_bottleneck {
+        out.push_str(&format!(
+            "Active Bottleneck: {} ({:?}, churn={:.1}, check={})\n",
+            b.artifact_label,
+            b.churn_signature,
+            b.unverified_hours_or_churn,
+            b.broken_or_unrun_verification
+        ));
+    }
+    out.push_str(&format!(
+        "Federation: {} arenas (sessions={}, repos={}, projects={}), align={:.2}, drift_warnings={}\n",
+        report.mounted_arena_count,
+        report.session_count,
+        report.repository_count,
+        report.project_count,
+        report.trajectory_alignment_score,
+        report.drift_warnings.len(),
+    ));
+    Ok(out)
+}
+
+fn is_mutating_rpc_tool(line: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    if v.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return false;
+    }
+    matches!(
+        v.get("params")
+            .and_then(|p| p.get("name"))
+            .and_then(Value::as_str),
+        Some(
+            "symbiote_plan_upsert"
+                | "symbiote_record_verification"
+                | "symbiote_record_session_delta"
+                | "symbiote_reconcile_thesis"
+        )
+    )
+}
+
+fn process_mcp_lines<R: BufRead, W: Write>(
+    workspace: &Path,
+    reader: R,
+    mut writer: W,
+) -> Result<(), String> {
+    let (graph_path, _) = graph_paths(workspace);
+    let mut graph = load_or_create_workspace_graph(workspace);
+    let (mut host, mut directive, _) =
+        build_host_and_tick(workspace, &graph, now_unix_seconds())?;
+
+    for line_res in reader.lines() {
+        let line = line_res.map_err(|e| format!("Failed reading MCP stdin: {e}"))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Some(reply) =
+            host.workstation
+                .handle_json_rpc_message(trimmed, &directive, &mut graph)
+        {
+            writeln!(writer, "{reply}").map_err(|e| format!("Failed writing MCP stdout: {e}"))?;
+            writer
+                .flush()
+                .map_err(|e| format!("Failed flushing MCP stdout: {e}"))?;
+        }
+
+        if is_mutating_rpc_tool(trimmed) {
+            save_project_graph_bin(&graph, &graph_path).map_err(|e| e.to_string())?;
+            let _ = host.federation.discover_hierarchy(workspace);
+            let _ = host.federation.synchronize_and_evaluate();
+            let (next_directive, _) = host
+                .tick_and_realize(
+                    now_unix_seconds(),
+                    &graph,
+                    graph.mean_convergence_eta(),
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
+            directive = next_directive;
+        }
+    }
+    Ok(())
+}
+
+fn normalize_path_str(raw: &str) -> String {
+    raw.trim().replace('\\', "/")
+}
+
+fn extract_target_path(tool_input: &Value) -> Option<String> {
+    for key in ["path", "file_path", "TargetFile", "file", "artifact_id"] {
+        if let Some(s) = tool_input.get(key).and_then(Value::as_str) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn match_artifact_id(graph: &IntentExecutionGraph, target_path: Option<&str>) -> Option<String> {
+    let raw = target_path?;
+    let norm = normalize_path_str(raw);
+    if let Some(exact) = graph
+        .artifacts
+        .iter()
+        .find(|a| a.artifact_id == raw || normalize_path_str(&a.label) == norm)
+    {
+        return Some(exact.artifact_id.clone());
+    }
+    graph
+        .artifacts
+        .iter()
+        .find(|a| {
+            let alabel = normalize_path_str(&a.label);
+            norm.ends_with(&alabel) || alabel.ends_with(&norm)
+        })
+        .map(|a| a.artifact_id.clone())
+}
+
+fn classify_tool_action(tool_name: &str, tool_input: &Value) -> ActionKind {
+    let lower = tool_name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "edit_file"
+            | "write_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "write_to_file"
+            | "edit"
+            | "write"
+    ) {
+        return ActionKind::MutateArtifact;
+    }
+    if lower == "symbiote_reconcile_thesis" {
+        return ActionKind::UpdateThesisContract;
+    }
+    if matches!(
+        lower.as_str(),
+        "run_command" | "bash" | "exec" | "symbiote_record_verification"
+    ) {
+        let cmd = tool_input
+            .get("CommandLine")
+            .or_else(|| tool_input.get("command"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if cmd.contains("test")
+            || cmd.contains("check")
+            || cmd.contains("clippy")
+            || cmd.contains("vitest")
+            || cmd.contains("pytest")
+            || lower == "symbiote_record_verification"
+        {
+            return ActionKind::ExecuteVerification;
+        }
+    }
+    ActionKind::ReadContext
+}
+
+fn summarize_session_message(
+    graph: &IntentExecutionGraph,
+    directive: &ExocortexDirective,
+    report: &FederatedAlignmentReport,
+) -> String {
+    let gate = clearance_gate_label(&directive.clearance_gate);
+    let bottleneck = directive
+        .active_bottleneck
+        .as_ref()
+        .map(|b| {
+            format!(
+                "bottleneck={} ({:?}, check={})",
+                b.artifact_label, b.churn_signature, b.broken_or_unrun_verification
+            )
+        })
+        .unwrap_or_else(|| "bottleneck=none".to_string());
+    format!(
+        "[Symbiote] arena={} scope={} gate={} eta={:.2} theta={:.2} {} federated_arenas={} drift_warnings={}",
+        graph.resolved_arena_id(),
+        graph.arena_scope.as_str(),
+        gate,
+        graph.mean_convergence_eta(),
+        graph.mean_crystallization_theta(),
+        bottleneck,
+        report.mounted_arena_count,
+        report.drift_warnings.len(),
+    )
+}
+
+fn response_failed(payload: &Value) -> bool {
+    let Some(resp) = payload.get("tool_response") else {
+        return false;
+    };
+    if resp.get("is_error").and_then(Value::as_bool) == Some(true)
+        || resp.get("isError").and_then(Value::as_bool) == Some(true)
+    {
+        return true;
+    }
+    if let Some(code) = resp
+        .get("exitCode")
+        .or_else(|| resp.get("exit_code"))
+        .and_then(Value::as_i64)
+    {
+        return code != 0;
+    }
+    false
+}
+
+fn apply_post_tool_observation(
+    graph: &mut IntentExecutionGraph,
+    tool_name: &str,
+    tool_input: &Value,
+    payload: &Value,
+    now_utc: u64,
+) -> bool {
+    let action_kind = classify_tool_action(tool_name, tool_input);
+    let target_path = extract_target_path(tool_input);
+    let active_intent_id = graph
+        .intents
+        .iter()
+        .find(|i| i.lifecycle_state == IntentLifecycleState::ActiveCrucible)
+        .map(|i| i.intent_id.clone())
+        .unwrap_or_default();
+
+    match action_kind {
+        ActionKind::MutateArtifact => {
+            let mut matched = match_artifact_id(graph, target_path.as_deref());
+            if matched.is_none() {
+                if let Some(ref p) = target_path {
+                    let norm = normalize_path_str(p);
+                    let id = format!("art_{}", norm.replace(['/', '.', ':', ' '], "_"));
+                    let linked_intent_ids = if active_intent_id.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![active_intent_id.clone()]
+                    };
+                    graph.realize(&GraphDelta {
+                        upserted_artifacts: vec![ArtifactNode {
+                            artifact_id: id.clone(),
+                            label: norm,
+                            linked_intent_ids,
+                            role: ArtifactRole::InternalImplementation,
+                            scope_id: Some(graph.resolved_arena_id()),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    });
+                    matched = Some(id);
+                }
+            }
+            if let Some(art_id) = matched {
+                let is_boundary = graph
+                    .artifacts
+                    .iter()
+                    .find(|a| a.artifact_id == art_id)
+                    .is_some_and(|a| a.role == ArtifactRole::BoundaryContract);
+                let prior_churn = graph
+                    .artifacts
+                    .iter()
+                    .find(|a| a.artifact_id == art_id)
+                    .map(|a| a.accumulated_churn)
+                    .unwrap_or(0.0);
+                let delta_churn = 8.0;
+                let next_eta = if prior_churn + delta_churn >= graph.churn_threshold {
+                    (graph.mean_convergence_eta() - 0.25).clamp(0.15, 0.90)
+                } else {
+                    (graph.mean_convergence_eta() - 0.08).clamp(0.25, 0.95)
+                };
+                graph.record_session_delta(SessionTrajectoryDelta {
+                    session_id: format!("hook_{}_{}", tool_name, now_utc),
+                    timestamp_utc: now_utc,
+                    active_intent_id,
+                    touched_artifact_ids: vec![art_id],
+                    boundary_churn: if is_boundary { delta_churn } else { 0.0 },
+                    leaf_churn: if is_boundary { 0.0 } else { delta_churn },
+                    verification_outcome: InvariantStatus::UnverifiedChurn,
+                    session_eta: next_eta,
+                });
+                return true;
+            }
+            false
+        }
+        ActionKind::ExecuteVerification => {
+            let failed = response_failed(payload);
+            let target_ids: BTreeSet<String> = graph
+                .verifications
+                .iter()
+                .filter(|v| {
+                    matches!(
+                        v.status,
+                        VerificationStatus::Untested | VerificationStatus::Failing
+                    )
+                })
+                .map(|v| v.linked_artifact_id.clone())
+                .collect();
+            if target_ids.is_empty() && !failed {
+                return false;
+            }
+            let touched: Vec<String> = if target_ids.is_empty() {
+                graph
+                    .artifacts
+                    .iter()
+                    .map(|a| a.artifact_id.clone())
+                    .collect()
+            } else {
+                target_ids.into_iter().collect()
+            };
+            if touched.is_empty() {
+                return false;
+            }
+            graph.record_session_delta(SessionTrajectoryDelta {
+                session_id: format!("hook_verify_{now_utc}"),
+                timestamp_utc: now_utc,
+                active_intent_id,
+                touched_artifact_ids: touched,
+                boundary_churn: 0.0,
+                leaf_churn: if failed { 4.0 } else { 0.0 },
+                verification_outcome: if failed {
+                    InvariantStatus::BrokenConstraint
+                } else {
+                    InvariantStatus::Verified
+                },
+                session_eta: if failed { 0.25 } else { 0.90 },
+            });
+            true
+        }
+        _ => false,
+    }
+}
+
+fn handle_hook_event(
+    event: HookEvent,
+    explicit_workspace: Option<&Path>,
+    stdin_json: &str,
+) -> Result<Value, String> {
+    let payload: Value = serde_json::from_str(stdin_json).unwrap_or_else(|_| json!({}));
+    let payload_cwd = payload.get("cwd").and_then(Value::as_str);
+    let ws = resolve_workspace_root(explicit_workspace, payload_cwd);
+
+    let mut graph = load_or_create_workspace_graph(&ws);
+    let now_utc = now_unix_seconds();
+
+    if event == HookEvent::PostToolUse {
+        let tool_name = payload
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let tool_input = payload.get("tool_input").cloned().unwrap_or_else(|| json!({}));
+        if apply_post_tool_observation(&mut graph, tool_name, &tool_input, &payload, now_utc) {
+            let (graph_path, _) = graph_paths(&ws);
+            save_project_graph_bin(&graph, &graph_path).map_err(|e| e.to_string())?;
+            let _ = build_host_and_tick(&ws, &graph, now_utc)?;
+        }
+        return Ok(json!({}));
+    }
+
+    let (mut host, directive, report) = build_host_and_tick(&ws, &graph, now_utc)?;
+
+    match event {
+        HookEvent::SessionStart => Ok(json!({
+            "systemMessage": summarize_session_message(&graph, &directive, &report)
+        })),
+        HookEvent::PreInvocation => {
+            let inv_num = payload
+                .get("invocationNum")
+                .or_else(|| payload.get("invocation_num"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let strained = !matches!(directive.clearance_gate, ClearanceGate::Unrestricted)
+                || directive.active_bottleneck.is_some();
+            if inv_num == 0 || strained {
+                Ok(json!({
+                    "systemMessage": summarize_session_message(&graph, &directive, &report)
+                }))
+            } else {
+                Ok(json!({}))
+            }
+        }
+        HookEvent::PreToolUse => {
+            let tool_name = payload
+                .get("tool_name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let tool_input = payload.get("tool_input").cloned().unwrap_or_else(|| json!({}));
+            let action_kind = classify_tool_action(tool_name, &tool_input);
+            let target_path = extract_target_path(&tool_input);
+            let matched_artifact = match_artifact_id(&graph, target_path.as_deref());
+            let proposal = ActorActionProposal {
+                proposal_id: Uuid::new_v4(),
+                actor_id: "harness_hook".to_string(),
+                action_kind,
+                target_artifact_id: matched_artifact,
+                target_verification_id: None,
+                estimated_magnitude: if action_kind == ActionKind::MutateArtifact {
+                    10.0
+                } else {
+                    0.0
+                },
+            };
+            match host
+                .workstation
+                .on_actor_proposal(&proposal, &directive, &graph)
+            {
+                ActionVerdict::Allowed { .. } => Ok(json!({ "decision": "allow" })),
+                ActionVerdict::AllowedWithFriction {
+                    socratic_warning, ..
+                } => Ok(json!({
+                    "decision": "allow",
+                    "systemMessage": socratic_warning
+                })),
+                ActionVerdict::Denied {
+                    reason,
+                    required_verification,
+                    socratic_challenge,
+                } => {
+                    let msg = match required_verification {
+                        Some(ver) => format!("{socratic_challenge} Required verification: {ver}"),
+                        None => socratic_challenge,
+                    };
+                    Ok(json!({
+                        "decision": "deny",
+                        "reason": reason,
+                        "systemMessage": msg
+                    }))
+                }
+            }
+        }
+        HookEvent::PostToolUse => Ok(json!({})),
+    }
+}
+
+fn run_cli(args: &[String]) -> Result<i32, String> {
+    match parse_args(args)? {
+        Command::Help => {
+            print!("{}", help_text());
+            Ok(0)
+        }
+        Command::Version => {
+            println!("symbioted {}", env!("CARGO_PKG_VERSION"));
+            Ok(0)
+        }
+        Command::Init {
+            workspace,
+            scope,
+            parent,
+            arena_id,
+            churn_threshold,
+        } => {
+            let out = run_init(
+                workspace.as_deref(),
+                scope,
+                parent.as_deref(),
+                arena_id.as_deref(),
+                churn_threshold,
+            )?;
+            println!("{out}");
+            Ok(0)
+        }
+        Command::Inspect { workspace, json } => {
+            let out = run_inspect(workspace.as_deref(), json)?;
+            print!("{out}");
+            if !out.ends_with('\n') {
+                println!();
+            }
+            Ok(0)
+        }
+        Command::McpStdio { workspace } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            let stdin = io::stdin();
+            let stdout = io::stdout();
+            process_mcp_lines(&ws, stdin.lock(), stdout.lock())?;
+            Ok(0)
+        }
+        Command::Hook { event, workspace } => {
+            let mut input = String::new();
+            let _ = io::stdin().read_to_string(&mut input);
+            let out = handle_hook_event(event, workspace.as_deref(), &input)?;
+            println!("{out}");
+            Ok(0)
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run_cli(&args) {
+        Ok(code) => std::process::exit(code),
+        Err(err) => {
+            eprintln!("symbioted error: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io::Cursor;
+    use symbiote_core::{IntentNode, VerificationNode};
+
+    fn temp_ws(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("symbioted_test_{label}_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn cli_init_and_inspect_support_all_four_recursive_scopes() {
+        let root = temp_ws("init_inspect");
+        let proj_dir = root.join("proj_alpha");
+        let repo_dir = proj_dir.join("repo_api");
+        fs::create_dir_all(&repo_dir).unwrap();
+
+        let proj_out = run_init(
+            Some(&proj_dir),
+            ArenaScope::Project,
+            Some("work_environment"),
+            Some("proj_alpha"),
+            40.0,
+        )
+        .unwrap();
+        assert!(proj_out.contains("\"scope\": \"project\""));
+
+        let repo_out = run_init(
+            Some(&repo_dir),
+            ArenaScope::Repository,
+            Some("proj_alpha"),
+            Some("repo_api"),
+            20.0,
+        )
+        .unwrap();
+        assert!(repo_out.contains("\"parent_arena_id\": \"proj_alpha\""));
+
+        let sess_out = run_init(
+            Some(&repo_dir),
+            ArenaScope::Session,
+            Some("repo_api"),
+            Some("sess_fix"),
+            15.0,
+        )
+        .unwrap();
+        assert!(sess_out.contains("sess_fix.bin"));
+
+        let inspect_json: Value =
+            serde_json::from_str(&run_inspect(Some(&repo_dir), true).unwrap()).unwrap();
+        assert_eq!(inspect_json["arena_id"], "repo_api");
+        assert_eq!(inspect_json["arena_scope"], "repository");
+        assert_eq!(inspect_json["federation"]["session_count"], 1);
+        assert_eq!(inspect_json["federation"]["repository_count"], 1);
+        assert_eq!(inspect_json["federation"]["project_count"], 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mcp_stdio_roundtrip_silences_notifications_and_persists_plan_and_lens() {
+        let ws = temp_ws("mcp_stdio");
+        run_init(
+            Some(&ws),
+            ArenaScope::Repository,
+            None,
+            Some("repo_mcp"),
+            20.0,
+        )
+        .unwrap();
+
+        let req_lines = concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"symbiote_plan_upsert\",\"arguments\":{\"intents\":[{\"intent_id\":\"i_auth\",\"label\":\"Harden OAuth refresh\"}],\"artifacts\":[{\"artifact_id\":\"art_oauth\",\"label\":\"src/oauth.rs\",\"linked_intent_ids\":[\"i_auth\"]}],\"verifications\":[{\"verification_id\":\"ver_oauth\",\"label\":\"cargo test oauth\",\"linked_artifact_id\":\"art_oauth\"}]}}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"symbiote_get_active_lens\",\"arguments\":{}}}\n"
+        );
+        let mut out_buf = Vec::new();
+        process_mcp_lines(&ws, Cursor::new(req_lines.as_bytes()), &mut out_buf).unwrap();
+
+        let out_str = String::from_utf8(out_buf).unwrap();
+        let lines: Vec<&str> = out_str.lines().collect();
+        // notifications/initialized emits nothing, so exactly 3 JSON-RPC replies
+        assert_eq!(lines.len(), 3);
+
+        let plan_reply: Value = serde_json::from_str(lines[1]).unwrap();
+        assert_eq!(plan_reply["result"]["isError"], false);
+        assert_eq!(plan_reply["result"]["structuredContent"]["upserted_intents"], 1);
+
+        let lens_reply: Value = serde_json::from_str(lines[2]).unwrap();
+        assert_eq!(lens_reply["result"]["isError"], false);
+        let persisted = load_project_graph_bin(&ws.join(".symbiote").join("project_graph.bin")).unwrap();
+        assert_eq!(persisted.intents.len(), 1);
+        assert_eq!(persisted.verifications.len(), 1);
+        assert!(ws.join(".symbiote").join("active_lens.md").is_file());
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn hooks_enforce_protojson_contracts_and_block_circular_thrashing() {
+        let ws = temp_ws("hooks");
+        let mut graph = IntentExecutionGraph::with_arena(
+            "repo_hook_test",
+            ArenaScope::Repository,
+            Some(DomainId::Implementation),
+            15.0,
+        );
+        graph.realize(&GraphDelta {
+            upserted_intents: vec![IntentNode {
+                intent_id: "i_core".into(),
+                label: "Stabilize parser".into(),
+                domain_slot: DomainId::Implementation,
+                lifecycle_state: IntentLifecycleState::ActiveCrucible,
+                deadline_window_active: true,
+                ..Default::default()
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_parser".into(),
+                label: "src/parser.rs".into(),
+                linked_intent_ids: vec!["i_core".into()],
+                accumulated_churn: 0.0,
+                mean_convergence_eta: 0.85,
+                ..Default::default()
+            }],
+            upserted_verifications: vec![VerificationNode {
+                verification_id: "ver_parser".into(),
+                label: "cargo test parser".into(),
+                linked_artifact_id: "art_parser".into(),
+                status: VerificationStatus::Untested,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        save_project_graph_bin(&graph, &ws.join(".symbiote").join("project_graph.bin")).unwrap();
+
+        let ws_str = ws.display().to_string();
+
+        // SessionStart returns systemMessage
+        let start_res = handle_hook_event(
+            HookEvent::SessionStart,
+            None,
+            &json!({ "cwd": ws_str }).to_string(),
+        )
+        .unwrap();
+        assert!(start_res["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("[Symbiote]"));
+
+        // PreInvocation debounces when invocationNum > 0 and no bottleneck
+        let inv0 = handle_hook_event(
+            HookEvent::PreInvocation,
+            Some(&ws),
+            &json!({ "invocationNum": 0 }).to_string(),
+        )
+        .unwrap();
+        assert!(inv0.get("systemMessage").is_some());
+
+        let inv1 = handle_hook_event(
+            HookEvent::PreInvocation,
+            Some(&ws),
+            &json!({ "invocationNum": 1 }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(inv1, json!({}));
+
+        // PreToolUse initially allows mutation on clean parser.rs
+        let pre_allow = handle_hook_event(
+            HookEvent::PreToolUse,
+            Some(&ws),
+            &json!({
+                "tool_name": "edit_file",
+                "tool_input": { "path": "src/parser.rs" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(pre_allow["decision"], "allow");
+
+        // PostToolUse edits src/parser.rs repeatedly without running verification -> accumulates churn
+        for _ in 0..3 {
+            let post = handle_hook_event(
+                HookEvent::PostToolUse,
+                Some(&ws),
+                &json!({
+                    "tool_name": "edit_file",
+                    "tool_input": { "path": "src/parser.rs" }
+                })
+                .to_string(),
+            )
+            .unwrap();
+            assert_eq!(post, json!({}));
+        }
+
+        // Now Symbiote blocks further blind edits to src/parser.rs until verification runs
+        let pre_deny = handle_hook_event(
+            HookEvent::PreToolUse,
+            Some(&ws),
+            &json!({
+                "tool_name": "edit_file",
+                "tool_input": { "path": "src/parser.rs" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(pre_deny["decision"], "deny");
+        assert!(pre_deny["systemMessage"].as_str().unwrap().contains("cargo test parser"));
+
+        // Running test command is allowed as verification escape hatch
+        let pre_verify = handle_hook_event(
+            HookEvent::PreToolUse,
+            Some(&ws),
+            &json!({
+                "tool_name": "run_command",
+                "tool_input": { "CommandLine": "cargo test parser" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(pre_verify["decision"], "allow");
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+}

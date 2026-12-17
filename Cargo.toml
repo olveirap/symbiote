@@ -1,0 +1,58 @@
+[package]
+name = "symbiote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+[[test]]
+name = "multi_session_churn"
+path = "tests/multi_session_churn.rs"
+
+[[test]]
+name = "harness_interposition"
+path = "tests/harness_interposition.rs"
+
+[[test]]
+name = "recursive_hierarchy"
+path = "tests/recursive_hierarchy.rs"
+
+[dev-dependencies]
+symbiote_core = { workspace = true, features = ["std"] }
+mod_exocortex = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/symbiote_core",
+    "crates/symbiote_semantic_provider",
+    "crates/mod_sensory_ingest",
+    "crates/mod_exocortex",
+    "crates/symbioted",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Symbiote Contributors"]
+repository = "https://github.com/olveirap/symbiote"
+
+[workspace.dependencies]
+symbiote_core = { path = "crates/symbiote_core", default-features = false }
+symbiote_semantic_provider = { path = "crates/symbiote_semantic_provider" }
+mod_sensory_ingest = { path = "crates/mod_sensory_ingest" }
+mod_exocortex = { path = "crates/mod_exocortex" }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.10", default-features = false }
+uuid = { version = "1.8", default-features = false, features = ["serde", "v4"] }
+glob = "0.3"
