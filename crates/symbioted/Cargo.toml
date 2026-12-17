@@ -1,0 +1,20 @@
+[package]
+name = "symbioted"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Headless recursive governance daemon, MCP stdio server, and harness hook runner for Symbiote."
+
+[[bin]]
+name = "symbioted"
+path = "src/main.rs"
+
+[dependencies]
+symbiote_core = { workspace = true, features = ["std"] }
+symbiote_semantic_provider = { workspace = true }
+mod_sensory_ingest = { workspace = true }
+mod_exocortex = { workspace = true }
+serde = { workspace = true, features = ["std", "derive"] }
+serde_json = { workspace = true, features = ["std"] }

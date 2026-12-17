@@ -1,0 +1,12 @@
+[package]
+name = "symbiote_semantic_provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Stateless adaptive semantic inference runtime with deterministic 384-dim trigram embeddings and heuristic fallback."
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true

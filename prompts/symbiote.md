@@ -1,0 +1,11 @@
+---
+description: Run a Symbiote-governed session with plan anchoring, mutation gating, and drift reconciliation
+---
+
+Before editing files for this task, initialize your Symbiote view:
+1. Call `symbiote_get_active_lens` to inspect active bottlenecks, crystallization ($\Theta$), and federated drift warnings across Session, Repository, Project, and WorkEnvironment scopes.
+2. Call `symbiote_plan_upsert` to record the active intent, the component thesis/invariant you intend to preserve, target artifacts, and the verification command that proves completion.
+3. Call `symbiote_check_mutation` before touching shared `BoundaryContract` artifacts or high-churn modules, and respect any `RequireVerification` or `RequireTheoryReconciliation` verdict.
+4. Record verification outcomes with `symbiote_record_verification` and close with `symbiote_record_session_delta`.
+
+User request: $@

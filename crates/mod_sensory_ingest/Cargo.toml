@@ -1,0 +1,17 @@
+[package]
+name = "mod_sensory_ingest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Module 01: Passive IPC sensory ingestion, exclusion filtering, and local semantic classification with deterministic fallback."
+
+[dependencies]
+symbiote_core = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+glob = { workspace = true }
+uuid = { workspace = true, features = ["std"] }
+sha2.workspace = true
+symbiote_semantic_provider = { version = "0.1.0", path = "../symbiote_semantic_provider" }
