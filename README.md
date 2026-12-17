@@ -1,17 +1,18 @@
-# Symbiote
+# symbiote
 
-**Recursive epistemic governance, structured planning, and anti-thrashing control plane for AI coding agents.**
+Shared system memory that actually enforces itself.
 
-Symbiote runs alongside AI coding harnesses such as **Pi** and **AGY CLI** to turn ephemeral agent runs into an anchored, verifiable engineering trajectory. Instead of letting agents edit blindly in circles, rewrite shared contracts silently, or follow oscillating instructions without alignment, Symbiote maintains a persistent binary execution graph (`.symbiote/project_graph.bin`) and a live cognitive lens (`.symbiote/active_lens.md`) across every workspace layer.
+When coding agents handle most of the implementation, it is easy for both the developer and the agents to lose track of how the system fits together. Static docs like wikis or `CLAUDE.md` files help, but they drift out of date and are easy to ignore once a session gets messy.
+
+`symbiote` is a local daemon that maintains a live model of a workspace—its intents, component invariants, artifacts, and verifications—and checks that model against real execution. When changes start drifting from declared invariants, thrashing without test runs, or conflicting across features, it surfaces the issue and gates further edits at the harness boundary.
 
 ---
 
-## Why Symbiote?
+## What it does
 
-- **Better planning before touching code:** Agents register concrete intents, dependency scopes, architectural theses ($\Theta$), target artifacts, and objective verification checks (`symbiote_plan_upsert`) before making edits.
-- **Reconciling user drift & oscillating priorities:** When competing goals bounce back and forth (`A -> B -> A`) across sessions or break shared contracts (`OscillatingConflict`, `AllowedWithFriction`), Symbiote pauses unaligned edits and prompts explicit human-agent reconciliation (`symbiote_reconcile_thesis`).
-- **Stopping circular agent thrashing:** When an agent accumulates high unverified churn or declining convergence ($\eta$) by repeating edits without passing checks (`BlindDrift`), Symbiote trips `RequireVerification`, denies further blind edits, and keeps an **escape hatch** open exclusively for running the blocking test or verification command.
-- **Recursive by design across 4 workspace layers:** Every graph is self-similar and tracks all core dimensions across `Session -> Repository -> Project -> WorkEnvironment`, distilling signal upward while keeping internal implementation filenames scoped cleanly inside repositories.
+- **Tracks the working model:** Maps declared intents and invariants against actual files and test results across sessions, repositories, projects, and work environments.
+- **Classifies churn:** Separates normal local iteration (`LeafRefinement`) from cross-feature conflicts (`OscillatingConflict`), upstream contract breaks (`BoundaryShockwave`), and unverified edits (`BlindDrift`).
+- **Enforces checks at the harness boundary:** Exposes live state via MCP (`symbioted mcp-stdio`) and projected context files (`.symbiote/active_lens.md`), and blocks blind edits via Pi and AGY CLI hooks (`PreToolUse`/`PostToolUse` and `tool_call`/`tool_result`) until blocking tests pass or conflicting invariants are reconciled.
 
 ---
 
@@ -29,7 +30,7 @@ flowchart TD
     L2 -->|"Rolls up equilibrium & macro bottlenecks"| L3
 ```
 
-Does Symbiote track every core dimension at each tier? **Yes.** All four scopes use the same `IntentExecutionGraph` model (`arena_scope`, `parent_arena_id`, `intents`, `scopes`, `theses` with crystallization $\Theta$, `artifacts` split into `BoundaryContract` vs `InternalImplementation`, `verifications`, and `trajectory_history` with convergence $\eta$):
+Every tier uses the same `IntentExecutionGraph` schema—tracking `arena_scope`, `parent_arena_id`, `intents`, `scopes`, `theses` ($\Theta$), `artifacts` (`BoundaryContract` vs `InternalImplementation`), `verifications`, and `trajectory_history` ($\eta$)—while distilling upward so leaf implementation details stay scoped inside repositories:
 
 | Layer | `ArenaScope` | Typical Parent | Detailed Leaf Files Kept? | What Rolls Up to Parent |
 | :--- | :--- | :--- | :--- | :--- |
