@@ -1,9 +1,9 @@
 use mod_exocortex::{save_project_graph_bin, CrossProjectDriftKind, FederatedConsensusEngine};
 use std::fs;
 use symbiote_core::{
-    ArenaScope, ArtifactNode, ArtifactRole, DomainId, GraphDelta, IntentExecutionGraph,
+    uuid::Uuid, ArenaScope, ArtifactNode, ArtifactRole, DomainId, GraphDelta, IntentExecutionGraph,
     IntentLifecycleState, IntentNode, InvariantStatus, ProjectScopeNode, SessionTrajectoryDelta,
-    ThesisNode, VerificationNode, VerificationStatus, uuid::Uuid,
+    ThesisNode, VerificationNode, VerificationStatus,
 };
 
 #[test]

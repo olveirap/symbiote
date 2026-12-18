@@ -12,18 +12,20 @@
 pub mod continuity_bridge;
 pub mod drivers;
 pub mod federation;
+pub mod fs_locks;
 pub mod host;
 pub mod kernel;
 pub mod visual_codec;
 
 pub use continuity_bridge::SessionContinuityBridge;
 pub use drivers::{
-    CommsCloudArenaDriver, DriverInspectionSummary, EmbodiedHardwareArenaDriver, ExocortexDriver,
-    ExocortexError, KinematicSafetyEnvelope, McpRequest, McpResponse, OutboundMessageProposal,
-    RealizeReceipt, WorkstationArenaDriver, RESOURCE_ACTIVE_LENS, RESOURCE_COMPONENT_THEORIES,
-    RESOURCE_FEDERATED_ALIGNMENT, RESOURCE_GRAPH_BOTTLENECK,
+    ArtifactLease, CommsCloudArenaDriver, DriverInspectionSummary, EmbodiedHardwareArenaDriver,
+    ExocortexDriver, ExocortexError, KinematicSafetyEnvelope, McpRequest, McpResponse,
+    OutboundMessageProposal, RealizeReceipt, WorkstationArenaDriver, RESOURCE_ACTIVE_LENS,
+    RESOURCE_COMPONENT_THEORIES, RESOURCE_FEDERATED_ALIGNMENT, RESOURCE_GRAPH_BOTTLENECK,
 };
 pub use federation::*;
+pub use fs_locks::*;
 pub use host::{ExocortexHost, ExocortexInspectionReport};
 pub use kernel::{
     ActionKind, ActionVerdict, ActorActionProposal, ClearanceGate, ExocortexConfig,

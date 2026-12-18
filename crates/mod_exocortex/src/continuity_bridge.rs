@@ -678,11 +678,15 @@ mod tests {
         let rogue_frame = rogue_checkout.checkout_lease(t0).expect("rogue checkout");
         assert_eq!(
             sandbox.import_checkout_on_sandbox(t0 + 5, &rogue_frame),
-            Err(ContinuityError::UnknownTerminalKey(rogue.local_terminal_id_short()))
+            Err(ContinuityError::UnknownTerminalKey(
+                rogue.local_terminal_id_short()
+            ))
         );
 
         // Wrong frame kind (StatelessPulse rejected by import_checkout_on_sandbox)
-        let pulse = host.emit_stateless_pulse(t0 + 10, 10, &graph).expect("pulse");
+        let pulse = host
+            .emit_stateless_pulse(t0 + 10, 10, &graph)
+            .expect("pulse");
         assert_eq!(
             sandbox.import_checkout_on_sandbox(t0 + 12, &pulse),
             Err(ContinuityError::InvalidAttestation)

@@ -84,3 +84,9 @@ Auto-discovery (`FederatedConsensusEngine::discover_hierarchy`) loads `.symbiote
 - **`pre-invocation`** -> `{"systemMessage": "..."}` on `invocationNum == 0` or active strain/bottleneck; `{}` otherwise.
 - **`pre-tool-use`** -> `{"decision": "allow"}`, `{"decision": "allow", "systemMessage": "..."}`, or `{"decision": "deny", "reason": "...", "systemMessage": "..."}`.
 - **`post-tool-use`** -> Updates `.symbiote/project_graph.bin` + `.symbiote/active_lens.md` and returns `{}`.
+
+### Cross-Platform File Locks & Multi-Agent Artifact Leases
+
+- Under gated states (`RequireVerification`, `RequireTheoryReconciliation`, `ReadOnlySanctuary`, `EmergencyHalt`), `WorkspaceLockManager` locks non-test implementation files read-only (`0o444` on Unix, `FILE_ATTRIBUTE_READONLY` on Windows) while keeping test files writable, and records locked paths atomically in `.symbiote/active_locks.json`.
+- Upon returning to `Unrestricted` / `AdvisoryFriction` or running `symbioted recover-locks` (`recover_or_release_all_locks`), write permissions are cleanly restored.
+- `WorkstationArenaDriver` also supports TTL-bounded `ArtifactLease` locks keyed by virtual UTC timestamps to prevent two concurrent subagents from mutating the same `ArtifactNode`.

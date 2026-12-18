@@ -33,8 +33,10 @@ fn multi_session_churn_triggers_bottleneck_directive() {
         ..Default::default()
     });
 
-    let mut host =
-        ExocortexHost::new(ExocortexConfig::default(), WorkstationArenaDriver::in_memory());
+    let mut host = ExocortexHost::new(
+        ExocortexConfig::default(),
+        WorkstationArenaDriver::in_memory(),
+    );
     let (directive, receipts) = host
         .tick_and_realize(1_700_000_100, &graph, 0.22, None)
         .expect("tick_and_realize must succeed");

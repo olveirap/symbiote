@@ -75,7 +75,10 @@ impl fmt::Display for SemanticError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Timeout { timeout_ms, reason } => {
-                write!(f, "semantic inference timed out after {timeout_ms}ms: {reason}")
+                write!(
+                    f,
+                    "semantic inference timed out after {timeout_ms}ms: {reason}"
+                )
             }
             Self::EndpointUnavailable(msg) => write!(f, "semantic endpoint unavailable: {msg}"),
             Self::SchemaViolation(msg) => write!(f, "schema violation: {msg}"),
@@ -547,7 +550,10 @@ impl DeterministicOverrideProvider {
         }
     }
 
-    fn build_batch_override_json(cfg: &ManualExtractionOverride, raw_input: &str) -> serde_json::Value {
+    fn build_batch_override_json(
+        cfg: &ManualExtractionOverride,
+        raw_input: &str,
+    ) -> serde_json::Value {
         let excerpt = if let Some(ref forced) = cfg.forced_excerpt {
             forced.clone()
         } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_input) {
@@ -574,7 +580,10 @@ impl DeterministicOverrideProvider {
             .domain_id_override
             .as_deref()
             .unwrap_or_else(|| Self::default_domain_for_category(category));
-        let eta = cfg.convergence_ratio_override.unwrap_or(0.50).clamp(0.0, 1.0);
+        let eta = cfg
+            .convergence_ratio_override
+            .unwrap_or(0.50)
+            .clamp(0.0, 1.0);
         let mag = cfg.magnitude_override.unwrap_or(30.0).max(1.0);
         let entry_kind = if cfg.force_ambiguity_conflict {
             "AmbiguousReference"
@@ -776,8 +785,8 @@ fn post_json_with_timeout(
         .set_write_timeout(Some(budget))
         .map_err(|e| SemanticError::EndpointUnavailable(e.to_string()))?;
 
-    let body = serde_json::to_vec(payload)
-        .map_err(|e| SemanticError::SchemaViolation(e.to_string()))?;
+    let body =
+        serde_json::to_vec(payload).map_err(|e| SemanticError::SchemaViolation(e.to_string()))?;
     let header = format!(
         "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -785,12 +794,12 @@ fn post_json_with_timeout(
     let mut full_request = Vec::with_capacity(header.len() + body.len());
     full_request.extend_from_slice(header.as_bytes());
     full_request.extend_from_slice(&body);
-    stream.write_all(&full_request).map_err(|e| {
-        SemanticError::Timeout {
+    stream
+        .write_all(&full_request)
+        .map_err(|e| SemanticError::Timeout {
             timeout_ms,
             reason: e.to_string(),
-        }
-    })?;
+        })?;
     let _ = stream.flush();
 
     parse_http_json_response(stream, timeout_ms)
@@ -942,7 +951,12 @@ fn decode_structured_response<T: DeserializeOwned>(
 fn extract_embedding_array(value: &serde_json::Value) -> Option<[f32; EMBEDDING_DIM]> {
     let items = value
         .get("embedding")
-        .or_else(|| value.get("data").and_then(|d| d.get(0)).and_then(|e| e.get("embedding")))
+        .or_else(|| {
+            value
+                .get("data")
+                .and_then(|d| d.get(0))
+                .and_then(|e| e.get("embedding"))
+        })
         .and_then(|v| v.as_array())?;
     if items.len() != EMBEDDING_DIM {
         return None;
@@ -985,7 +999,10 @@ mod tests {
     #[test]
     fn test_heuristic_only_uses_fallback_and_normalized_embeddings() {
         let provider = AdaptiveSemanticProvider::heuristic_only();
-        assert_eq!(provider.active_profile(), SemanticRuntimeProfile::HeuristicOnly);
+        assert_eq!(
+            provider.active_profile(),
+            SemanticRuntimeProfile::HeuristicOnly
+        );
         assert_eq!(provider.idle_ram_bytes(), 0);
 
         let extracted: TestClaim = provider

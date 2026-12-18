@@ -53,7 +53,10 @@ pub struct ExocortexHost {
 
 impl Default for ExocortexHost {
     fn default() -> Self {
-        Self::new(ExocortexConfig::default(), WorkstationArenaDriver::in_memory())
+        Self::new(
+            ExocortexConfig::default(),
+            WorkstationArenaDriver::in_memory(),
+        )
     }
 }
 
@@ -79,9 +82,9 @@ impl ExocortexHost {
         recent_eta: f32,
         symbiote_view: Option<&SymbioteLeaseView>,
     ) -> Result<(ExocortexDirective, Vec<RealizeReceipt>), ExocortexError> {
-        let mut directive = self
-            .kernel
-            .compute_directive(now_utc, graph, recent_eta, symbiote_view);
+        let mut directive =
+            self.kernel
+                .compute_directive(now_utc, graph, recent_eta, symbiote_view);
         if self.federation.mounted_arena_count() > 0 {
             let fed_report = self.federation.synchronize_and_evaluate();
             Self::apply_federation_overlay(&mut directive, &fed_report);
@@ -121,11 +124,7 @@ impl ExocortexHost {
                     )
                 })
                 .cloned()
-                .or_else(|| {
-                    fed.drift_warnings
-                        .iter()
-                        .find_map(|w| w.bottleneck.clone())
-                })
+                .or_else(|| fed.drift_warnings.iter().find_map(|w| w.bottleneck.clone()))
                 .or_else(|| fed.environment_bottleneck.clone());
 
             if let Some(slice) = conflict_slice {
@@ -174,7 +173,9 @@ impl ExocortexHost {
         graph: &IntentExecutionGraph,
     ) -> ActionVerdict {
         match driver_id {
-            "workstation_mcp" => self.workstation.on_actor_proposal(proposal, directive, graph),
+            "workstation_mcp" => self
+                .workstation
+                .on_actor_proposal(proposal, directive, graph),
             "comms_cloud" => self.comms.on_actor_proposal(proposal, directive, graph),
             "embodied_rig" => self.embodied.on_actor_proposal(proposal, directive, graph),
             _ => self.kernel.evaluate_proposal(proposal, directive, graph),

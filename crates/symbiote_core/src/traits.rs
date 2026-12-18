@@ -1,7 +1,9 @@
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
-use crate::schemas::{GraphDelta, IngestEnvelope, IntentExecutionGraph, SemanticTag, TelemetrySignal};
+use crate::schemas::{
+    GraphDelta, IngestEnvelope, IntentExecutionGraph, SemanticTag, TelemetrySignal,
+};
 
 /// Errors emitted by `InstrumentationPlugin` and `IpcIngestServer` (`mod-01-sensory-ingest`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -10,10 +12,7 @@ pub enum IngestError {
     InvalidMagnitude(String),
     EmptyArtifactId,
     ProofAlreadySatisfied,
-    PluginFailure {
-        plugin_id: String,
-        reason: String,
-    },
+    PluginFailure { plugin_id: String, reason: String },
 }
 
 /// Module 01: Domain Instrumentation Plugin boundary (`mod-01-sensory-ingest`).

@@ -11,7 +11,7 @@ pub mod workstation_mcp;
 pub use comms_cloud::{CommsCloudArenaDriver, OutboundMessageProposal};
 pub use embodied_rig::{EmbodiedHardwareArenaDriver, KinematicSafetyEnvelope};
 pub use workstation_mcp::{
-    McpRequest, McpResponse, WorkstationArenaDriver, RESOURCE_ACTIVE_LENS,
+    ArtifactLease, McpRequest, McpResponse, WorkstationArenaDriver, RESOURCE_ACTIVE_LENS,
     RESOURCE_COMPONENT_THEORIES, RESOURCE_FEDERATED_ALIGNMENT, RESOURCE_GRAPH_BOTTLENECK,
 };
 
