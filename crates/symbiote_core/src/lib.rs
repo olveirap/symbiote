@@ -135,12 +135,7 @@ mod tests {
                 thesis_id: "thesis_tokens".into(),
                 scope_id: "repo_core".into(),
                 statement: "Tokens are stateless Ed25519 claims".into(),
-                linked_intent_ids: vec![
-                    "f1".into(),
-                    "f2".into(),
-                    "f3".into(),
-                    "f4".into(),
-                ],
+                linked_intent_ids: vec!["f1".into(), "f2".into(), "f3".into(), "f4".into()],
                 linked_artifact_ids: vec!["art_contract".into(), "art_leaf".into()],
                 contradiction_count: 0,
                 crystallization_score: 0.50,
@@ -184,7 +179,10 @@ mod tests {
             });
         }
         assert!(leaf_graph.mean_crystallization_theta() > 0.80);
-        assert_eq!(leaf_graph.dominant_churn_signature(), ChurnSignature::LeafRefinement);
+        assert_eq!(
+            leaf_graph.dominant_churn_signature(),
+            ChurnSignature::LeafRefinement
+        );
         assert!(leaf_graph.slice_bottleneck().is_none());
 
         // 3. OscillatingConflict (A -> B -> A) clears upon thesis reconciliation
@@ -224,7 +222,9 @@ mod tests {
                 session_eta: 0.35,
             });
         }
-        let osc_slice = osc_graph.slice_bottleneck().expect("OscillatingConflict detected");
+        let osc_slice = osc_graph
+            .slice_bottleneck()
+            .expect("OscillatingConflict detected");
         assert_eq!(
             osc_slice.churn_signature,
             ChurnSignature::OscillatingConflict {
@@ -313,15 +313,14 @@ mod tests {
             verification_outcome: InvariantStatus::BrokenConstraint,
             session_eta: 0.15,
         });
-        let shock_slice = shock_graph.slice_bottleneck().expect("BoundaryShockwave detected");
+        let shock_slice = shock_graph
+            .slice_bottleneck()
+            .expect("BoundaryShockwave detected");
         assert_eq!(
             shock_slice.churn_signature,
             ChurnSignature::BoundaryShockwave {
                 source_contract_id: "art_auth_contract".into(),
-                impacted_downstream_ids: vec![
-                    "art_web_auth".into(),
-                    "art_mobile_auth".into(),
-                ],
+                impacted_downstream_ids: vec!["art_web_auth".into(), "art_mobile_auth".into(),],
             }
         );
     }
@@ -721,7 +720,10 @@ mod tests {
             .contains(&"arena:repo_auth_service".to_string()));
         assert!(summary.mean_crystallization_theta > 0.70);
         assert!((summary.mean_convergence_eta - 0.90).abs() < 1e-5);
-        assert_eq!(summary.dominant_churn_signature, ChurnSignature::LeafRefinement);
+        assert_eq!(
+            summary.dominant_churn_signature,
+            ChurnSignature::LeafRefinement
+        );
     }
 
     #[test]
@@ -992,11 +994,13 @@ mod tests {
         assert!(env_graph
             .artifacts
             .iter()
-            .all(|a| !a.label.contains("internal_hotfix.rs") && !a.label.contains("alert_rules.yaml")));
+            .all(|a| !a.label.contains("internal_hotfix.rs")
+                && !a.label.contains("alert_rules.yaml")));
         assert!(env_graph
             .intents
             .iter()
-            .all(|i| !i.label.contains("Late-night auth hotfix") && !i.label.contains("SLO Baseline Guard")));
+            .all(|i| !i.label.contains("Late-night auth hotfix")
+                && !i.label.contains("SLO Baseline Guard")));
 
         let slo_thesis = env_graph
             .theses
@@ -1044,12 +1048,8 @@ mod tests {
             ..Default::default()
         });
 
-        let mut project = IntentExecutionGraph::with_arena(
-            "project:platform",
-            ArenaScope::Project,
-            None,
-            50.0,
-        );
+        let mut project =
+            IntentExecutionGraph::with_arena("project:platform", ArenaScope::Project, None, 50.0);
         project.ingest_summary(&repo.distill_summary());
 
         repo.realize(&GraphDelta {
@@ -1076,14 +1076,29 @@ mod tests {
     #[test]
     fn test_recursive_four_layer_session_repo_project_environment_rollup() {
         assert_eq!(ArenaScope::Session.level(), 0);
-        assert_eq!(ArenaScope::Session.parent_scope(), Some(ArenaScope::Repository));
-        assert_eq!(ArenaScope::Repository.parent_scope(), Some(ArenaScope::Project));
-        assert_eq!(ArenaScope::Project.parent_scope(), Some(ArenaScope::WorkEnvironment));
+        assert_eq!(
+            ArenaScope::Session.parent_scope(),
+            Some(ArenaScope::Repository)
+        );
+        assert_eq!(
+            ArenaScope::Repository.parent_scope(),
+            Some(ArenaScope::Project)
+        );
+        assert_eq!(
+            ArenaScope::Project.parent_scope(),
+            Some(ArenaScope::WorkEnvironment)
+        );
         assert_eq!(ArenaScope::WorkEnvironment.parent_scope(), None);
         assert_eq!(ArenaScope::from_key("session"), Some(ArenaScope::Session));
-        assert_eq!(ArenaScope::from_key("repository"), Some(ArenaScope::Repository));
+        assert_eq!(
+            ArenaScope::from_key("repository"),
+            Some(ArenaScope::Repository)
+        );
         assert_eq!(ArenaScope::from_key("project"), Some(ArenaScope::Project));
-        assert_eq!(ArenaScope::from_key("work_environment"), Some(ArenaScope::WorkEnvironment));
+        assert_eq!(
+            ArenaScope::from_key("work_environment"),
+            Some(ArenaScope::WorkEnvironment)
+        );
 
         // L0: Session inside repo_api
         let mut session = IntentExecutionGraph::with_arena(
@@ -1163,8 +1178,14 @@ mod tests {
         )
         .with_parent("project_backend");
         repo.ingest_summary(&session.distill_summary());
-        assert!(repo.artifacts.iter().any(|a| a.artifact_id == "art_cursor_impl"));
-        assert!(repo.verifications.iter().any(|v| v.verification_id == "ver_cursor"));
+        assert!(repo
+            .artifacts
+            .iter()
+            .any(|a| a.artifact_id == "art_cursor_impl"));
+        assert!(repo
+            .verifications
+            .iter()
+            .any(|v| v.verification_id == "ver_cursor"));
         let repo_bn = repo
             .slice_bottleneck()
             .expect("Repository must preserve Session unverified leaf bottleneck");
@@ -1193,12 +1214,8 @@ mod tests {
             .any(|a| a.artifact_id == "arena:repo_api"));
 
         // L3: WorkEnvironment ingests L2 Project without leaf bloat
-        let mut env = IntentExecutionGraph::with_arena(
-            "env_work",
-            ArenaScope::WorkEnvironment,
-            None,
-            15.0,
-        );
+        let mut env =
+            IntentExecutionGraph::with_arena("env_work", ArenaScope::WorkEnvironment, None, 15.0);
         env.ingest_summary(&project.distill_summary());
         assert!(env
             .artifacts

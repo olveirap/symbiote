@@ -155,13 +155,15 @@ impl IpcIngestServer {
             BoundaryEventKind::Abort => (0.0, InvariantStatus::BrokenConstraint),
             BoundaryEventKind::Override => (0.20, InvariantStatus::UnverifiedChurn),
             BoundaryEventKind::IdleTick => (0.0, InvariantStatus::UnverifiedChurn),
-            BoundaryEventKind::Start
-            | BoundaryEventKind::Commit
-            | BoundaryEventKind::Complete => match parts.trust_tier {
-                SourceTrustTier::SubjectiveSelfReport => (0.50, InvariantStatus::UnverifiedChurn),
-                SourceTrustTier::CorroboratedClaim => (0.70, InvariantStatus::Verified),
-                SourceTrustTier::VerifiedObjectiveProof => (0.90, InvariantStatus::Verified),
-            },
+            BoundaryEventKind::Start | BoundaryEventKind::Commit | BoundaryEventKind::Complete => {
+                match parts.trust_tier {
+                    SourceTrustTier::SubjectiveSelfReport => {
+                        (0.50, InvariantStatus::UnverifiedChurn)
+                    }
+                    SourceTrustTier::CorroboratedClaim => (0.70, InvariantStatus::Verified),
+                    SourceTrustTier::VerifiedObjectiveProof => (0.90, InvariantStatus::Verified),
+                }
+            }
         };
 
         let resolved_tag = semantic_tag.or_else(|| {
@@ -283,7 +285,8 @@ impl ArtifactFilter {
                     return explicit_line_sum.clamp(0.0, max_cap);
                 }
 
-                if let Some(diffstat_sum) = Self::extract_non_ignored_diffstat(&parts.body, ignore_globs)
+                if let Some(diffstat_sum) =
+                    Self::extract_non_ignored_diffstat(&parts.body, ignore_globs)
                 {
                     return diffstat_sum.clamp(0.0, max_cap);
                 }
@@ -423,7 +426,10 @@ impl HeuristicFallback {
             if lower.ends_with(".rs") || lower.ends_with(".c") || lower.ends_with(".cpp") {
                 return Some(DomainId::Architecture);
             }
-            if lower.ends_with(".sh") || lower.ends_with(".py") || lower.contains(".github/workflows") {
+            if lower.ends_with(".sh")
+                || lower.ends_with(".py")
+                || lower.contains(".github/workflows")
+            {
                 return Some(DomainId::Implementation);
             }
             if lower.ends_with(".tla") || lower.contains("spec") || lower.contains("proof") {
@@ -448,13 +454,15 @@ impl HeuristicFallback {
             DomainId::Verification
         } else if lower.contains("ci") || lower.contains("script") || lower.contains("pipeline") {
             DomainId::Implementation
-        } else if lower.contains("read") || lower.contains("literature") || lower.contains("notes") {
+        } else if lower.contains("read") || lower.contains("literature") || lower.contains("notes")
+        {
             DomainId::Research
         } else if lower.contains("rest") || lower.contains("sanctuary") || lower.contains("sleep") {
             DomainId::Recovery
         } else if lower.contains("triage") || lower.contains("inbox") || lower.contains("meeting") {
             DomainId::Coordination
-        } else if lower.contains("sprint") || lower.contains("release") || lower.contains("deploy") {
+        } else if lower.contains("sprint") || lower.contains("release") || lower.contains("deploy")
+        {
             DomainId::Delivery
         } else {
             DomainId::Architecture
@@ -536,12 +544,7 @@ impl SemanticEnricher {
     }
 
     /// Enriches `body` into a bounded `SemanticTag`, enforcing a hard `2500ms` cap (`HARD_INFERENCE_TIMEOUT_MS`).
-    pub fn enrich(
-        &self,
-        body: &str,
-        goal_index: &VectorIndex,
-        timeout_ms: u64,
-    ) -> SemanticTag {
+    pub fn enrich(&self, body: &str, goal_index: &VectorIndex, timeout_ms: u64) -> SemanticTag {
         let effective_budget_ms = timeout_ms.min(HARD_INFERENCE_TIMEOUT_MS);
         let started = Instant::now();
 
@@ -782,7 +785,10 @@ mod tests {
         assert_eq!(graph.intents.len(), 1);
         assert!(matches!(
             graph.intents[0].lifecycle_state,
-            IntentLifecycleState::Candidate { mention_count: 1, .. }
+            IntentLifecycleState::Candidate {
+                mention_count: 1,
+                ..
+            }
         ));
 
         // Save 2: User re-saves the exact same content -> Layer 1A deduplicates; Layer 1B also stays idempotent
@@ -791,7 +797,10 @@ mod tests {
             "- [x] Ran 5km morning interval track\n- [ ] TODO Implement raft snapshot compaction\n",
             1_700_600_060,
         );
-        assert!(channel.drain_envelopes_at(1_700_600_060).unwrap().is_empty());
+        assert!(channel
+            .drain_envelopes_at(1_700_600_060)
+            .unwrap()
+            .is_empty());
 
         // Save 3: User appends a second distinct item while keeping line 1 intact -> NO double-count on line 1
         channel.push_note_batch(
@@ -807,7 +816,11 @@ mod tests {
             &provider,
         )
         .unwrap();
-        assert_eq!(rep3.emitted_signals.len(), 1, "only newly appended line should emit signal");
+        assert_eq!(
+            rep3.emitted_signals.len(),
+            1,
+            "only newly appended line should emit signal"
+        );
         assert!(rep3.emitted_signals[0]
             .semantic_classification
             .as_ref()
@@ -832,7 +845,11 @@ mod tests {
             &provider,
         )
         .unwrap();
-        assert_eq!(rep4.emitted_signals.len(), 0, "ambiguous edit must hold mutation");
+        assert_eq!(
+            rep4.emitted_signals.len(),
+            0,
+            "ambiguous edit must hold mutation"
+        );
         assert_eq!(rep4.ambiguity_conflicts.len(), 1);
         assert_eq!(
             rep4.ambiguity_conflicts[0].conflict_kind,
@@ -854,11 +871,18 @@ mod tests {
             1_700_700_000,
         );
         let note_env = &note_chan.drain_envelopes_at(1_700_700_000).unwrap()[0];
-        let rep =
-            NoteBatchReconciler::reconcile_freeform_note(note_env, &mut ledger, &mut graph, &provider)
-                .unwrap();
+        let rep = NoteBatchReconciler::reconcile_freeform_note(
+            note_env,
+            &mut ledger,
+            &mut graph,
+            &provider,
+        )
+        .unwrap();
         assert_eq!(rep.emitted_signals.len(), 1);
-        assert_eq!(ledger.committed_claims()[0].trust_tier, SourceTrustTier::SubjectiveSelfReport);
+        assert_eq!(
+            ledger.committed_claims()[0].trust_tier,
+            SourceTrustTier::SubjectiveSelfReport
+        );
 
         let mut proof_chan = ProofAttachmentChannel::default();
         let mut meta = BTreeMap::new();
@@ -894,10 +918,8 @@ mod tests {
 
     #[test]
     fn test_explicit_now_utc_time_decoupling_in_channels_and_proof_verifier() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "symbiote_note_clock_test_{}",
-            uuid::Uuid::new_v4()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("symbiote_note_clock_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&temp_dir).unwrap();
         let note_path = temp_dir.join("2026_11_13.md");
         std::fs::write(&note_path, "- practiced kata 25m").unwrap();
@@ -970,8 +992,12 @@ mod tests {
             None,
             None,
         );
-        let abort_sig = IpcIngestServer::into_telemetry_signal(&abort_env, &default_ignore_globs(), None);
-        assert_eq!(abort_sig.invariant_status, InvariantStatus::BrokenConstraint);
+        let abort_sig =
+            IpcIngestServer::into_telemetry_signal(&abort_env, &default_ignore_globs(), None);
+        assert_eq!(
+            abort_sig.invariant_status,
+            InvariantStatus::BrokenConstraint
+        );
         assert!(abort_sig.convergence_ratio < 0.1);
 
         // #5: Empty target_intent_or_artifact_hint must be rejected cleanly
@@ -1033,10 +1059,16 @@ mod tests {
         let first_drain = ipc.drain_envelopes().unwrap();
         assert_eq!(first_drain.len(), 1050);
         let second_drain = ipc.drain_envelopes().unwrap();
-        assert!(second_drain.is_empty(), "already drained spool lines must never replay");
+        assert!(
+            second_drain.is_empty(),
+            "already drained spool lines must never replay"
+        );
 
         // Corrupt JSONL line surfaces an explicit error and does not jam subsequent valid appends
-        let mut f = std::fs::OpenOptions::new().append(true).open(&spool).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&spool)
+            .unwrap();
         use std::io::Write;
         writeln!(f, "{{not valid json").unwrap();
         assert!(ipc.drain_envelopes().is_err());
@@ -1054,7 +1086,10 @@ mod tests {
             None,
             None,
         );
-        let mut sf = std::fs::OpenOptions::new().append(true).open(&stream_path).unwrap();
+        let mut sf = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&stream_path)
+            .unwrap();
         writeln!(sf, "{}", serde_json::to_string(&live_env).unwrap()).unwrap();
         let received = rx
             .recv_timeout(Duration::from_secs(2))
@@ -1079,14 +1114,13 @@ mod tests {
             ..Default::default()
         });
         let enricher = SemanticEnricher::with_provider(Arc::new(provider));
-        let tag = enricher.enrich(
-            "architectural upgrade",
-            &VectorIndex::default(),
-            1000,
-        );
+        let tag = enricher.enrich("architectural upgrade", &VectorIndex::default(), 1000);
         assert_eq!(tag.domain_id, DomainId::Architecture);
         assert!((tag.depth_weight - 0.92).abs() < 1e-6);
-        assert_eq!(tag.salient_excerpt.as_deref(), Some("Contract invariant preserved"));
+        assert_eq!(
+            tag.salient_excerpt.as_deref(),
+            Some("Contract invariant preserved")
+        );
     }
 
     #[test]
@@ -1103,9 +1137,13 @@ mod tests {
             t0,
         );
         let note_env = &note_chan.drain_envelopes_at(t0).unwrap()[0];
-        let rep =
-            NoteBatchReconciler::reconcile_freeform_note(note_env, &mut ledger, &mut graph, &provider)
-                .unwrap();
+        let rep = NoteBatchReconciler::reconcile_freeform_note(
+            note_env,
+            &mut ledger,
+            &mut graph,
+            &provider,
+        )
+        .unwrap();
         assert_eq!(rep.emitted_signals.len(), 1);
         assert!(!graph.verifications.is_empty());
         assert!(!graph.verifications[0].is_proof_satisfied);
@@ -1180,9 +1218,7 @@ mod tests {
 
     #[test]
     fn test_log_oath_candidate_vs_explicit() {
-        use symbiote_core::{
-            AmbiguityKind, BehavioralPolarity, CrucibleWinCondition, OathSource,
-        };
+        use symbiote_core::{AmbiguityKind, BehavioralPolarity, CrucibleWinCondition, OathSource};
         use symbiote_semantic_provider::{DeterministicOverrideProvider, ManualExtractionOverride};
 
         let provider = AdaptiveSemanticProvider::heuristic_only();
@@ -1198,9 +1234,13 @@ mod tests {
             t0,
         );
         let casual_env = &chan.drain_envelopes_at(t0).unwrap()[0];
-        let casual_rep =
-            NoteBatchReconciler::reconcile_freeform_note(casual_env, &mut ledger, &mut graph, &provider)
-                .unwrap();
+        let casual_rep = NoteBatchReconciler::reconcile_freeform_note(
+            casual_env,
+            &mut ledger,
+            &mut graph,
+            &provider,
+        )
+        .unwrap();
 
         assert!(
             casual_rep.explicit_oaths.is_empty() && casual_rep.spawned_crucibles.is_empty(),
@@ -1278,7 +1318,10 @@ mod tests {
             explicit_rep.explicit_oaths[2].target_polarity,
             BehavioralPolarity::TemperanceVsRecklessness
         );
-        assert_eq!(explicit_rep.spawned_crucibles[0].starts_at, (t0 + 60) as i64);
+        assert_eq!(
+            explicit_rep.spawned_crucibles[0].starts_at,
+            (t0 + 60) as i64
+        );
 
         // 3. Structured LLM JSON extraction respects the same Anti-Accidental-Curse Safeguard
         let structured_provider = DeterministicOverrideProvider::manual(ManualExtractionOverride {
@@ -1331,22 +1374,31 @@ mod tests {
         let mut note_chan = FreeformNoteChannel::in_memory();
         let t0 = 1_700_760_000u64;
 
-        note_chan.push_note_batch(
-            "journals/2026_11_18.md",
-            "- Rest and recovery break\n",
-            t0,
-        );
+        note_chan.push_note_batch("journals/2026_11_18.md", "- Rest and recovery break\n", t0);
         let note_env = &note_chan.drain_envelopes_at(t0).unwrap()[0];
-        let rep =
-            NoteBatchReconciler::reconcile_freeform_note(note_env, &mut ledger, &mut graph, &provider)
-                .unwrap();
+        let rep = NoteBatchReconciler::reconcile_freeform_note(
+            note_env,
+            &mut ledger,
+            &mut graph,
+            &provider,
+        )
+        .unwrap();
         assert_eq!(rep.emitted_signals.len(), 1);
         let sig = &rep.emitted_signals[0];
         assert_eq!(sig.trust_tier, SourceTrustTier::VerifiedObjectiveProof);
         assert!(sig.convergence_ratio >= 0.79);
-        assert_eq!(sig.invariant_status, symbiote_core::InvariantStatus::Verified);
-        assert!(graph.verifications.is_empty(), "leisure claims require no VerificationNode");
-        assert_eq!(ledger.committed_claims()[0].category, CanonicalActivityCategory::LeisureAndSanctuary);
+        assert_eq!(
+            sig.invariant_status,
+            symbiote_core::InvariantStatus::Verified
+        );
+        assert!(
+            graph.verifications.is_empty(),
+            "leisure claims require no VerificationNode"
+        );
+        assert_eq!(
+            ledger.committed_claims()[0].category,
+            CanonicalActivityCategory::LeisureAndSanctuary
+        );
         assert_eq!(
             ledger.committed_claims()[0].category.discipline_tier(false),
             symbiote_core::DisciplineTier::IntrinsicExempt
@@ -1372,9 +1424,13 @@ mod tests {
             t0,
         );
         let note_env = &note_chan.drain_envelopes_at(t0).unwrap()[0];
-        let rep =
-            NoteBatchReconciler::reconcile_freeform_note(note_env, &mut ledger, &mut graph, &provider)
-                .unwrap();
+        let rep = NoteBatchReconciler::reconcile_freeform_note(
+            note_env,
+            &mut ledger,
+            &mut graph,
+            &provider,
+        )
+        .unwrap();
         assert_eq!(rep.emitted_signals.len(), 1);
         assert_eq!(graph.verifications.len(), 1);
         assert_eq!(graph.artifacts.len(), 1);
@@ -1433,5 +1489,42 @@ mod tests {
         )
         .expect_err("locked verification_id must reject duplicate proof");
         assert_eq!(err, symbiote_core::IngestError::ProofAlreadySatisfied);
+    }
+
+    #[test]
+    fn test_freeform_note_crlf_and_lf_produce_identical_digest_without_double_count() {
+        let provider = AdaptiveSemanticProvider::heuristic_only();
+        let mut ledger = DailyClaimLedger::new();
+        let mut graph = IntentExecutionGraph::default();
+        let mut channel = FreeformNoteChannel::in_memory();
+        let t0 = 1_700_780_000u64;
+
+        channel.push_note_batch(
+            "specs/auth_spec.md",
+            "- [x] Implement PKCE verifier check 30m\n- [ ] TODO Add token rotation\n",
+            t0,
+        );
+        let batch_lf = channel.drain_envelopes_at(t0).unwrap();
+        assert_eq!(batch_lf.len(), 1);
+        NoteBatchReconciler::reconcile_freeform_note(
+            &batch_lf[0],
+            &mut ledger,
+            &mut graph,
+            &provider,
+        )
+        .unwrap();
+        assert_eq!(ledger.committed_claims().len(), 1);
+
+        channel.push_note_batch(
+            "specs/auth_spec.md",
+            "- [x] Implement PKCE verifier check 30m\r\n- [ ] TODO Add token rotation\r\n",
+            t0 + 60,
+        );
+        let batch_crlf = channel.drain_envelopes_at(t0 + 60).unwrap();
+        assert!(
+            batch_crlf.is_empty(),
+            "CRLF vs LF save of identical markdown must produce identical digest and zero new envelopes"
+        );
+        assert_eq!(ledger.committed_claims().len(), 1);
     }
 }

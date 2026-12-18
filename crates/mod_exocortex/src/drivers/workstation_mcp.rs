@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{DriverInspectionSummary, ExocortexDriver, ExocortexError, RealizeReceipt};
 use crate::federation::{save_project_graph_bin, FederatedAlignmentReport};
+use crate::fs_locks::{ensure_writable_for_replace, WorkspaceLockManager};
 use crate::kernel::{
     evaluate_proposal_with_graph, ActionKind, ActionVerdict, ActorActionProposal,
     ExocortexDirective,
@@ -55,10 +56,28 @@ pub enum McpResponse {
     },
 }
 
+/// Exclusive multi-agent lease preventing concurrent mutations on the same `ArtifactNode`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactLease {
+    pub artifact_id: String,
+    pub holder_actor_id: String,
+    pub acquired_at_utc: u64,
+    pub ttl_seconds: u64,
+}
+
+impl ArtifactLease {
+    pub fn is_active_at(&self, now_utc: u64) -> bool {
+        now_utc >= self.acquired_at_utc
+            && now_utc <= self.acquired_at_utc.saturating_add(self.ttl_seconds)
+    }
+}
+
 /// Layer 6B Arena Driver bridging Graph $C$ to coding agents (`pi` CLI) and multi-agent Electron IDEs.
 pub struct WorkstationArenaDriver {
     lens_path: Option<PathBuf>,
     project_graph_path: Option<PathBuf>,
+    workspace_locks: Option<WorkspaceLockManager>,
+    artifact_leases: BTreeMap<String, ArtifactLease>,
     virtual_lens_buffer: String,
     virtual_bottleneck_json: String,
     federated_report: Option<FederatedAlignmentReport>,
@@ -73,6 +92,8 @@ impl WorkstationArenaDriver {
         Self {
             lens_path: None,
             project_graph_path: None,
+            workspace_locks: None,
+            artifact_leases: BTreeMap::new(),
             virtual_lens_buffer: String::new(),
             virtual_bottleneck_json: "null".to_string(),
             federated_report: None,
@@ -93,12 +114,85 @@ impl WorkstationArenaDriver {
 
     /// Creates a driver that persists the local project graph atomically to `project_graph_path`
     /// (e.g., `<workspace>/.symbiote/project_graph.bin`) and optionally projects `lens_path`.
-    pub fn with_project_graph_path(lens_path: Option<PathBuf>, project_graph_path: PathBuf) -> Self {
+    pub fn with_project_graph_path(
+        lens_path: Option<PathBuf>,
+        project_graph_path: PathBuf,
+    ) -> Self {
         Self {
             lens_path,
             project_graph_path: Some(project_graph_path),
             ..Self::in_memory()
         }
+    }
+
+    /// Creates a full workspace-bound driver managing `.symbiote/active_lens.md`,
+    /// `.symbiote/project_graph.bin`, and cross-platform read-only implementation locks.
+    pub fn with_workspace_root(workspace_root: PathBuf) -> Self {
+        let symbiote_dir = workspace_root.join(".symbiote");
+        Self {
+            lens_path: Some(symbiote_dir.join("active_lens.md")),
+            project_graph_path: Some(symbiote_dir.join("project_graph.bin")),
+            workspace_locks: Some(WorkspaceLockManager::new(workspace_root)),
+            ..Self::in_memory()
+        }
+    }
+
+    /// Acquires an exclusive mutation lease on `artifact_id` for `actor_id` until `now_utc + ttl_seconds`.
+    pub fn acquire_artifact_lease(
+        &mut self,
+        artifact_id: impl Into<String>,
+        actor_id: impl Into<String>,
+        now_utc: u64,
+        ttl_seconds: u64,
+    ) -> Result<ArtifactLease, String> {
+        let artifact_id = artifact_id.into();
+        let actor_id = actor_id.into();
+        if let Some(existing) = self.artifact_leases.get(&artifact_id) {
+            if existing.is_active_at(now_utc) && existing.holder_actor_id != actor_id {
+                return Err(format!(
+                    "Artifact '{}' is actively leased by '{}' until {}",
+                    artifact_id,
+                    existing.holder_actor_id,
+                    existing
+                        .acquired_at_utc
+                        .saturating_add(existing.ttl_seconds)
+                ));
+            }
+        }
+        let lease = ArtifactLease {
+            artifact_id: artifact_id.clone(),
+            holder_actor_id: actor_id,
+            acquired_at_utc: now_utc,
+            ttl_seconds,
+        };
+        self.artifact_leases.insert(artifact_id, lease.clone());
+        Ok(lease)
+    }
+
+    /// Releases an active mutation lease held by `actor_id` on `artifact_id`.
+    pub fn release_artifact_lease(&mut self, artifact_id: &str, actor_id: &str) -> bool {
+        if let Some(existing) = self.artifact_leases.get(artifact_id) {
+            if existing.holder_actor_id == actor_id {
+                self.artifact_leases.remove(artifact_id);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns the currently active lease for `artifact_id` at `now_utc`, if any.
+    pub fn active_artifact_lease(&self, artifact_id: &str, now_utc: u64) -> Option<&ArtifactLease> {
+        self.artifact_leases
+            .get(artifact_id)
+            .filter(|l| l.is_active_at(now_utc))
+    }
+
+    /// Lists workspace-relative file paths currently locked read-only by this driver.
+    pub fn locked_files(&self) -> Vec<String> {
+        self.workspace_locks
+            .as_ref()
+            .map(WorkspaceLockManager::locked_relative_paths)
+            .unwrap_or_default()
     }
 
     /// Updates the cached [`FederatedAlignmentReport`] surfaced via MCP theory/alignment queries.
@@ -384,9 +478,7 @@ impl WorkstationArenaDriver {
                         }),
                     }
                 }
-                "symbiote_plan_upsert" => {
-                    self.handle_plan_upsert(&arguments, graph.as_mut())
-                }
+                "symbiote_plan_upsert" => self.handle_plan_upsert(&arguments, graph.as_mut()),
                 "symbiote_get_component_theory" => {
                     let module_hint = arguments.get("module").and_then(|v| v.as_str());
                     let scope_id = arguments.get("scope_id").and_then(|v| v.as_str());
@@ -403,8 +495,7 @@ impl WorkstationArenaDriver {
                     );
                     self.last_verdict_summary = format!(
                         "Queried component theory (theta={:.2}, sig={:?})",
-                        directive.mean_crystallization_theta,
-                        directive.dominant_churn_signature
+                        directive.mean_crystallization_theta, directive.dominant_churn_signature
                     );
                     McpResponse::ToolResult {
                         is_error: false,
@@ -619,7 +710,9 @@ impl WorkstationArenaDriver {
                             payload: EnvelopePayload::PassiveTelemetryEvent {
                                 event_kind: BoundaryEventKind::Abort,
                                 raw_magnitude: 1.0,
-                                category_hint: Some(CanonicalActivityCategory::RigorousVerification),
+                                category_hint: Some(
+                                    CanonicalActivityCategory::RigorousVerification,
+                                ),
                                 metadata_json: serde_json::json!({
                                     "verification_id": verification_id,
                                     "passed": false,
@@ -1306,24 +1399,26 @@ impl ExocortexDriver for WorkstationArenaDriver {
         graph: &IntentExecutionGraph,
     ) -> Result<RealizeReceipt, ExocortexError> {
         self.virtual_lens_buffer = directive.projected_context_markdown.clone();
-        self.virtual_bottleneck_json =
-            serde_json::to_string_pretty(&directive.active_bottleneck)
-                .unwrap_or_else(|_| "null".to_string());
+        self.virtual_bottleneck_json = serde_json::to_string_pretty(&directive.active_bottleneck)
+            .unwrap_or_else(|_| "null".to_string());
 
         if let Some(path) = &self.lens_path {
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| ExocortexError::IoError(e.to_string()))?;
+                fs::create_dir_all(parent).map_err(|e| ExocortexError::IoError(e.to_string()))?;
             }
             let tmp_path = path.with_extension("md.tmp");
             fs::write(&tmp_path, self.virtual_lens_buffer.as_bytes())
                 .map_err(|e| ExocortexError::IoError(e.to_string()))?;
-            fs::rename(&tmp_path, path)
-                .map_err(|e| ExocortexError::IoError(e.to_string()))?;
+            ensure_writable_for_replace(path)?;
+            fs::rename(&tmp_path, path).map_err(|e| ExocortexError::IoError(e.to_string()))?;
         }
 
         if let Some(graph_path) = &self.project_graph_path {
             save_project_graph_bin(graph, graph_path)?;
+        }
+
+        if let Some(locks) = &mut self.workspace_locks {
+            locks.sync_with_directive(directive, graph)?;
         }
 
         Ok(RealizeReceipt {
@@ -1343,6 +1438,34 @@ impl ExocortexDriver for WorkstationArenaDriver {
         directive: &ExocortexDirective,
         graph: &IntentExecutionGraph,
     ) -> ActionVerdict {
+        if proposal.action_kind == ActionKind::MutateArtifact {
+            if let Some(art_id) = proposal.target_artifact_id.as_deref() {
+                if let Some((holder, expires)) = self
+                    .active_artifact_lease(art_id, directive.timestamp_utc)
+                    .filter(|lease| lease.holder_actor_id != proposal.actor_id)
+                    .map(|lease| {
+                        (
+                            lease.holder_actor_id.clone(),
+                            lease.acquired_at_utc.saturating_add(lease.ttl_seconds),
+                        )
+                    })
+                {
+                    let reason = format!(
+                        "Artifact '{}' is currently leased by '{}' (expires at {}).",
+                        art_id, holder, expires
+                    );
+                    self.last_verdict_summary = format!("Denied: {reason}");
+                    return ActionVerdict::Denied {
+                        reason,
+                        required_verification: Some("wait_or_release_artifact_lease".to_string()),
+                        socratic_challenge: format!(
+                            "Concurrent mutation blocked: '{}' holds the active lease on '{}'.",
+                            holder, art_id
+                        ),
+                    };
+                }
+            }
+        }
         let mut verdict = evaluate_proposal_with_graph(proposal, directive, graph);
         if let ActionVerdict::Denied {
             ref mut socratic_challenge,
@@ -1496,7 +1619,10 @@ fn build_component_theory_payload(
             matched_scope_ids.insert(t.scope_id.clone());
         }
     }
-    for aid in resolved_artifact_ids.iter().chain(module_artifact_ids.iter()) {
+    for aid in resolved_artifact_ids
+        .iter()
+        .chain(module_artifact_ids.iter())
+    {
         if let Some(art) = graph.artifacts.iter().find(|a| a.artifact_id == *aid) {
             if let Some(ref sid) = art.scope_id {
                 matched_scope_ids.insert(sid.clone());
@@ -1519,7 +1645,10 @@ fn build_component_theory_payload(
     if let Some(af) = artifact_filter {
         target_contract_tokens.insert(af.to_string());
     }
-    for aid in resolved_artifact_ids.iter().chain(module_artifact_ids.iter()) {
+    for aid in resolved_artifact_ids
+        .iter()
+        .chain(module_artifact_ids.iter())
+    {
         target_contract_tokens.insert((*aid).to_string());
     }
     if let Some(tf) = thesis_filter {
@@ -1702,7 +1831,10 @@ mod tests {
             &directive,
             &graph,
         );
-        assert!(matches!(empty_id, McpResponse::ToolResult { is_error: true, .. }));
+        assert!(matches!(
+            empty_id,
+            McpResponse::ToolResult { is_error: true, .. }
+        ));
         assert!(driver.drain_ingest_envelopes(205).is_empty());
 
         let record = driver.handle_mcp_request(
@@ -1902,12 +2034,9 @@ mod tests {
             }
         })
         .to_string();
-        let forged_reply: serde_json::Value = serde_json::from_str(&driver.handle_json_rpc(
-            &missing_sha_req,
-            &directive,
-            &mut graph,
-        ))
-        .unwrap();
+        let forged_reply: serde_json::Value =
+            serde_json::from_str(&driver.handle_json_rpc(&missing_sha_req, &directive, &mut graph))
+                .unwrap();
         assert_eq!(
             forged_reply["result"]["isError"], true,
             "Verified session delta without content_sha256 must fail closed"
@@ -1986,7 +2115,9 @@ mod tests {
         match narrow_res {
             McpResponse::ToolResult { content, .. } => {
                 assert!(content["theses"].as_array().unwrap().is_empty());
-                assert!((content["mean_crystallization_theta"].as_f64().unwrap() - 0.0).abs() < 1e-6);
+                assert!(
+                    (content["mean_crystallization_theta"].as_f64().unwrap() - 0.0).abs() < 1e-6
+                );
             }
             other => panic!("unexpected narrow response: {other:?}"),
         }
@@ -2151,5 +2282,67 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Harden Auth"));
+    }
+
+    #[test]
+    fn workstation_driver_enforces_multi_agent_artifact_leases_with_virtual_clock() {
+        let mut graph = IntentExecutionGraph::new(50.0);
+        graph.intents.push(IntentNode {
+            intent_id: "i_core".into(),
+            label: "Core Engine".into(),
+            domain_slot: DomainId::Implementation,
+            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            ..Default::default()
+        });
+        graph.artifacts.push(ArtifactNode {
+            artifact_id: "art_core".into(),
+            label: "src/core.rs".into(),
+            linked_intent_ids: vec!["i_core".into()],
+            ..Default::default()
+        });
+
+        let mut kernel = ExocortexKernel::default();
+        let mut driver = WorkstationArenaDriver::in_memory();
+
+        assert!(driver
+            .acquire_artifact_lease("art_core", "agent_alpha", 1_000, 120)
+            .is_ok());
+        assert!(driver
+            .acquire_artifact_lease("art_core", "agent_beta", 1_050, 120)
+            .is_err());
+
+        let d1 = kernel.compute_directive(1_050, &graph, 0.90, None);
+        let alpha_prop = ActorActionProposal {
+            proposal_id: Uuid::new_v4(),
+            actor_id: "agent_alpha".into(),
+            action_kind: ActionKind::MutateArtifact,
+            target_artifact_id: Some("art_core".into()),
+            target_verification_id: None,
+            estimated_magnitude: 5.0,
+        };
+        assert!(matches!(
+            driver.on_actor_proposal(&alpha_prop, &d1, &graph),
+            ActionVerdict::Allowed { .. }
+        ));
+
+        let beta_prop = ActorActionProposal {
+            proposal_id: Uuid::new_v4(),
+            actor_id: "agent_beta".into(),
+            action_kind: ActionKind::MutateArtifact,
+            target_artifact_id: Some("art_core".into()),
+            target_verification_id: None,
+            estimated_magnitude: 5.0,
+        };
+        assert!(matches!(
+            driver.on_actor_proposal(&beta_prop, &d1, &graph),
+            ActionVerdict::Denied { .. }
+        ));
+
+        // After virtual TTL expires (1_000 + 120 < 1_121), agent_beta can mutate cleanly
+        let d2 = kernel.compute_directive(1_121, &graph, 0.90, None);
+        assert!(matches!(
+            driver.on_actor_proposal(&beta_prop, &d2, &graph),
+            ActionVerdict::Allowed { .. }
+        ));
     }
 }
