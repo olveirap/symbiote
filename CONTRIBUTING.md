@@ -4,7 +4,7 @@ Thank you for helping improve Symbiote. Because Symbiote itself enforces epistem
 
 ## 1. Repository Layout
 
-- `crates/symbiote_core/` — `#![no_std]` epistemic graph ($C$), 4-layer `ArenaScope` (`Session -> Repository -> Project -> WorkEnvironment`), distillation & ingest logic, Ed25519 continuity codecs.
+- `crates/symbiote_core/` — `#![no_std]` epistemic graph ($C$), 4-layer `ArenaScope` (`Session -> Repository -> Project -> MetaFederation`), distillation & ingest logic, Ed25519 continuity codecs.
 - `crates/symbiote_semantic_provider/` — Local semantic vector projection and deterministic test providers.
 - `crates/mod_sensory_ingest/` — Zero-text telemetry verification, Ed25519 envelopes, and ingest plugins.
 - `crates/mod_exocortex/` — Governance kernel, arena drivers (MCP workstation, comms, embodied rig), `.symbiote/project_graph.bin` persistence, and `FederatedConsensusEngine`.

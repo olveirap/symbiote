@@ -4,12 +4,8 @@
 //! arena-native physics/protocols ($\text{realize}(C) \to A$) and drains corroborated
 //! [`IngestEnvelope`] observations back into `Mod-01` ($\text{rehydrate}(A) \to C$).
 
-pub mod comms_cloud;
-pub mod embodied_rig;
 pub mod workstation_mcp;
 
-pub use comms_cloud::{CommsCloudArenaDriver, OutboundMessageProposal};
-pub use embodied_rig::{EmbodiedHardwareArenaDriver, KinematicSafetyEnvelope};
 pub use workstation_mcp::{
     ArtifactLease, McpRequest, McpResponse, WorkstationArenaDriver, RESOURCE_ACTIVE_LENS,
     RESOURCE_COMPONENT_THEORIES, RESOURCE_FEDERATED_ALIGNMENT, RESOURCE_GRAPH_BOTTLENECK,

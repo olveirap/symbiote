@@ -21,13 +21,13 @@ mod_exocortex = { path = "../mod_exocortex" }
 
 - **`kernel` (Layer 6A Governance Core)**:
   - `ExocortexKernel`: `compute_directive(now_utc, graph, recent_eta, symbiote_view)`, `evaluate_proposal(proposal, directive, graph)`, `trigger_emergency_halt(reason)`, `clear_emergency_halt()`
-  - `SymbioteLeaseView` (TTL + 5s forward-skew validated), `OperatingMode` (`StandaloneGraphOnly`, `SymbioticPaired`), `ClearanceGate` (`Unrestricted`, `AdvisoryFriction`, `RequireVerification`, `RequireTheoryReconciliation`, `ReadOnlySanctuary`, `EmergencyHalt`), `HaltReason`, `PacingEnvelope`, `ExocortexDirective`
+  - `SymbioteLeaseView` (TTL + 5s forward-skew validated), `OperatingMode` (`StandaloneGraphOnly`, `SymbioticPaired`), `ClearanceGate` (`Unrestricted`, `AdvisoryFriction`, `RequireVerification`, `RequireTheoryReconciliation`, `ReadOnlyHalt`, `EmergencyHalt`), `HaltReason`, `PacingEnvelope`, `ExocortexDirective`
   - `ActionKind` (`ReadContext`, `MutateArtifact`, `ExecuteVerification`, `UpdateThesisContract`, `ExternalDispatch`, `PhysicalActuation`), `ActorActionProposal`, `ActionVerdict`
 - **`drivers` (Layer 6B Pluggable Arena Drivers)**:
   - `ExocortexDriver` trait (`realize_directive`, `on_actor_proposal`, `drain_ingest_envelopes`, `inspection_summary`)
   - `WorkstationArenaDriver`: atomic `.symbiote/active_lens.md` and `.symbiote/project_graph.bin` persistence, MCP resources (`symbiote://context/active_lens`, `symbiote://graph/bottleneck`, `symbiote://graph/theories`, `symbiote://graph/federation`), 8 MCP tools (`symbiote_get_active_lens`, `symbiote_plan_upsert`, `symbiote_get_component_theory`, `symbiote_get_federated_alignment`, `symbiote_check_mutation`, `symbiote_record_session_delta`, `symbiote_record_verification`, `symbiote_reconcile_thesis`), and JSON-RPC 2.0 handlers (`handle_json_rpc_message`, `handle_json_rpc`)
-  - `CommsCloudArenaDriver`: inbound DND hold / outbound review gating, bounded `held_dispatches` (`MAX_HELD_DISPATCHES = 256`)
-  - `EmbodiedHardwareArenaDriver`: `KinematicSafetyEnvelope` velocity/torque scaling, Sanctuary/3-heartbeat E-stop interlock, and `record_camera_verification()`
+  - `EnvInterposer`: inbound DND hold / outbound review gating, bounded `held_dispatches` (`MAX_HELD_DISPATCHES = 256`)
+  - `PassiveFsWatcher`: `KinematicSafetyEnvelope` velocity/torque scaling, RecoveryHalt/3-heartbeat E-stop interlock, and `record_camera_verification()`
 - **`federation` (Recursive 4-Layer Consensus & `.symbiote/project_graph.bin` Persistence)**:
   - `FederatedConsensusEngine`: `mount_arena`, `mount_session`, `mount_repository`, `mount_project`, `discover_hierarchy`, `synchronize_and_evaluate() -> FederatedAlignmentReport`, `rollup_into_environment_graph`
   - `CrossProjectDriftKind`, `CrossProjectDriftWarning`, `FederatedAlignmentReport`, `save_project_graph_bin`, `load_project_graph_bin`
@@ -39,7 +39,7 @@ mod_exocortex = { path = "../mod_exocortex" }
 
 ### Architectural Invariants
 
-1. **Verification & Theory Escape Hatch**: `ReadContext`, `ExecuteVerification`, and `UpdateThesisContract` remain permitted under `RequireVerification`, `RequireTheoryReconciliation`, and `ReadOnlySanctuary` unless `EmergencyHalt` is active.
+1. **Verification & Theory Escape Hatch**: `ReadContext`, `ExecuteVerification`, and `UpdateThesisContract` remain permitted under `RequireVerification`, `RequireTheoryReconciliation`, and `ReadOnlyHalt` unless `EmergencyHalt` is active.
 2. **Standalone Determinism & Ephemeral Projections**: Expired or future-skewed `SymbioteLeaseView` snapshots fall back seamlessly to `StandaloneGraphOnly`, and deleted `.symbiote/active_lens.md` projections regenerate on the next tick.
 
 ---

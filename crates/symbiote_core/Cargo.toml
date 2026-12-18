@@ -14,5 +14,5 @@ std = ["serde/std", "uuid/std"]
 [dependencies]
 ed25519-dalek = { version = "3.0.0", default-features = false }
 serde = { workspace = true }
+sha2 = { version = "0.10", default-features = false }
 uuid = { workspace = true }
-zeroize = { version = "1.9.1", default-features = false, features = ["alloc", "derive"] }

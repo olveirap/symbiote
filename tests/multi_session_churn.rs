@@ -11,7 +11,7 @@ fn multi_session_churn_triggers_bottleneck_directive() {
         intent_id: "intent_work_refactor".to_string(),
         label: "Stabilize Core Pipeline".to_string(),
         domain_slot: DomainId::Architecture,
-        lifecycle_state: IntentLifecycleState::ActiveCrucible,
+        lifecycle_state: IntentLifecycleState::StrictContract,
         deadline_window_active: true,
         ..Default::default()
     });
@@ -41,7 +41,7 @@ fn multi_session_churn_triggers_bottleneck_directive() {
         .tick_and_realize(1_700_000_100, &graph, 0.22, None)
         .expect("tick_and_realize must succeed");
 
-    assert_eq!(receipts.len(), 3);
+    assert_eq!(receipts.len(), 1);
     assert!(
         directive.active_bottleneck.is_some(),
         "High churn with untested verification must surface active bottleneck"
