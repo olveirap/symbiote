@@ -45,7 +45,7 @@ Every tier uses the same `IntentExecutionGraph` schema—tracking `arena_scope`,
 
 ### 1. Build & Install `symbioted`
 
-Requires a stable Rust toolchain (`rustc` + `cargo`):
+Requires a stable Rust toolchain (`rustc` + `cargo`). See [docs/INSTALL_AND_RUN.md](./docs/INSTALL_AND_RUN.md) for full Windows (MSVC), Linux, and macOS prerequisites and local verification instructions (`.\scripts\verify_local.ps1` / `./scripts/verify_local.sh`).
 
 ```powershell
 git clone https://github.com/olveirap/symbiote.git
@@ -54,7 +54,7 @@ cargo install --path crates/symbioted --locked
 symbioted --version
 ```
 
-*(Alternatively, build `cargo build --release` and add `target/release` to your `PATH`, or point `SYMBIOTE_BIN` to the compiled executable.)*
+*(Note: `symbioted` is the standalone daemon binary, renamed from `symbiote_workd`. Alternatively, build `cargo build --release` and add `target/release` to your `PATH`, or point `SYMBIOTE_BIN` to the compiled executable.)*
 
 ### 2. Install on Pi (`pi`)
 
@@ -234,11 +234,13 @@ If an upstream `BoundaryContract` change in `repo_auth` breaks downstream contra
 | `symbioted inspect [--workspace <path>] [--json]` | Display active arena metadata, node counts, $\eta$, $\Theta$, active bottleneck, clearance gate, and discovered 4-layer federation metrics. |
 | `symbioted mcp-stdio [--workspace <path>]` | Start the line-delimited JSON-RPC 2.0 MCP server over stdin/stdout. |
 | `symbioted hook <session-start\|pre-invocation\|pre-tool-use\|post-tool-use> [--workspace <path>]` | Execute harness lifecycle hook evaluation over stdin/stdout JSON. |
+| `symbioted recover-locks [--workspace <path>]` | Restore write permissions on any implementation files listed in `.symbiote/active_locks.json` after a crash. |
 
 ---
 
 ## Documentation & Contributing
 
+- [Cross-Platform Install & Run Guide (`docs/INSTALL_AND_RUN.md`)](./docs/INSTALL_AND_RUN.md)
 - [Technical Specification (`SPECS.md`)](./SPECS.md)
 - [Contribution Guide (`CONTRIBUTING.md`)](./CONTRIBUTING.md)
 - [MIT License](./LICENSE) *(or workspace crate licenses in `Cargo.toml`)*

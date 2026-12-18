@@ -70,6 +70,7 @@ pub fn save_project_graph_bin(
     }
     let tmp_path = path.with_extension("bin.tmp");
     fs::write(&tmp_path, &encoded).map_err(|e| ExocortexError::IoError(e.to_string()))?;
+    crate::fs_locks::ensure_writable_for_replace(path)?;
     fs::rename(&tmp_path, path).map_err(|e| ExocortexError::IoError(e.to_string()))?;
     Ok(())
 }
@@ -273,9 +274,10 @@ impl FederatedConsensusEngine {
 
     /// Persists a mounted arena graph to `path`.
     pub fn save_arena_to_file(&self, arena_id: &str, path: &Path) -> Result<(), ExocortexError> {
-        let arena = self.arenas.get(arena_id).ok_or_else(|| {
-            ExocortexError::IoError(format!("Arena '{arena_id}' is not mounted"))
-        })?;
+        let arena = self
+            .arenas
+            .get(arena_id)
+            .ok_or_else(|| ExocortexError::IoError(format!("Arena '{arena_id}' is not mounted")))?;
         save_project_graph_bin(&arena.graph, path)
     }
 
@@ -490,15 +492,19 @@ impl FederatedConsensusEngine {
             let mut grouped_by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for aid in &level_ids {
                 let arena = &working[aid];
-                let parent_id = arena
-                    .parent_id
-                    .clone()
-                    .unwrap_or_else(|| match level_scope.parent_scope() {
-                        Some(ArenaScope::Repository) => "default_repository".to_string(),
-                        Some(ArenaScope::Project) => "default_project".to_string(),
-                        _ => self.work_environment.resolved_arena_id(),
-                    });
-                grouped_by_parent.entry(parent_id).or_default().push(aid.clone());
+                let parent_id =
+                    arena
+                        .parent_id
+                        .clone()
+                        .unwrap_or_else(|| match level_scope.parent_scope() {
+                            Some(ArenaScope::Repository) => "default_repository".to_string(),
+                            Some(ArenaScope::Project) => "default_project".to_string(),
+                            _ => self.work_environment.resolved_arena_id(),
+                        });
+                grouped_by_parent
+                    .entry(parent_id)
+                    .or_default()
+                    .push(aid.clone());
             }
 
             for (parent_id, child_ids) in grouped_by_parent {

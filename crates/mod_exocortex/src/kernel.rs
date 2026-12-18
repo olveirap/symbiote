@@ -26,7 +26,10 @@ impl SymbioteLeaseView {
     /// (allowing up to 5 seconds of forward clock skew).
     pub fn is_valid_at(&self, now_utc: u64) -> bool {
         self.lease_timestamp_utc <= now_utc.saturating_add(5)
-            && now_utc <= self.lease_timestamp_utc.saturating_add(self.ttl_seconds as u64)
+            && now_utc
+                <= self
+                    .lease_timestamp_utc
+                    .saturating_add(self.ttl_seconds as u64)
     }
 }
 
@@ -190,7 +193,9 @@ impl ExocortexKernel {
         let mean_crystallization_theta = graph.mean_crystallization_theta();
         let dominant_churn_signature = active_bottleneck
             .as_ref()
-            .map_or(ChurnSignature::LeafRefinement, |b| b.churn_signature.clone());
+            .map_or(ChurnSignature::LeafRefinement, |b| {
+                b.churn_signature.clone()
+            });
 
         let valid_view = symbiote_view.filter(|v| v.is_valid_at(now_utc));
         let operating_mode = if valid_view.is_some() {
@@ -209,12 +214,13 @@ impl ExocortexKernel {
             churn_budget *= self.config.strained_churn_multiplier;
         }
 
-        let theory_conflict = active_bottleneck.as_ref().and_then(|s| match &s.churn_signature {
-            ChurnSignature::OscillatingConflict { .. } | ChurnSignature::BoundaryShockwave { .. } => {
-                Some(s.churn_signature.clone())
-            }
-            ChurnSignature::LeafRefinement | ChurnSignature::BlindDrift => None,
-        });
+        let theory_conflict = active_bottleneck
+            .as_ref()
+            .and_then(|s| match &s.churn_signature {
+                ChurnSignature::OscillatingConflict { .. }
+                | ChurnSignature::BoundaryShockwave { .. } => Some(s.churn_signature.clone()),
+                ChurnSignature::LeafRefinement | ChurnSignature::BlindDrift => None,
+            });
 
         let (clearance_gate, velocity_scalar, confirmation_threshold) =
             if let Some(reason) = self.active_halt {
@@ -423,10 +429,7 @@ pub fn evaluate_proposal_with_directive(
     ) && proposal.action_kind == ActionKind::MutateArtifact
         && proposal.estimated_magnitude > directive.pacing.max_unverified_churn_budget
     {
-        let friction_note = if matches!(
-            directive.clearance_gate,
-            ClearanceGate::AdvisoryFriction
-        ) {
+        let friction_note = if matches!(directive.clearance_gate, ClearanceGate::AdvisoryFriction) {
             format!(
                 " under AdvisoryFriction (eta={:.2})",
                 directive.convergence_ema
@@ -695,9 +698,7 @@ fn churn_label(sig: &ChurnSignature) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use symbiote_core::{
-        ArtifactNode, DomainId, IntentNode, VerificationNode, VerificationStatus,
-    };
+    use symbiote_core::{ArtifactNode, DomainId, IntentNode, VerificationNode, VerificationStatus};
 
     fn sample_bottleneck_graph() -> IntentExecutionGraph {
         let mut graph = IntentExecutionGraph::new(10.0);
@@ -756,10 +757,7 @@ mod tests {
                 socratic_challenge,
                 ..
             } => {
-                assert_eq!(
-                    required_verification.as_deref(),
-                    Some("verify_cargo_test")
-                );
+                assert_eq!(required_verification.as_deref(), Some("verify_cargo_test"));
                 assert!(socratic_challenge.contains("verify_cargo_test"));
             }
             other => panic!("expected Denied, got {other:?}"),
@@ -924,7 +922,11 @@ mod tests {
             role: ArtifactRole::BoundaryContract,
             ..Default::default()
         });
-        for (sid, iid, ts) in [("1", "feat_a", 10), ("2", "feat_b", 20), ("3", "feat_a", 30)] {
+        for (sid, iid, ts) in [
+            ("1", "feat_a", 10),
+            ("2", "feat_b", 20),
+            ("3", "feat_a", 30),
+        ] {
             graph.record_session_delta(SessionTrajectoryDelta {
                 session_id: sid.into(),
                 timestamp_utc: ts,
@@ -1073,8 +1075,12 @@ mod tests {
             strain_score: 0.9,
             active_polarity_trial: None,
         };
-        let sanctuary_dir = kernel.compute_directive(1_700_000_010, &graph, 0.85, Some(&sanctuary_view));
-        assert_eq!(sanctuary_dir.clearance_gate, ClearanceGate::ReadOnlySanctuary);
+        let sanctuary_dir =
+            kernel.compute_directive(1_700_000_010, &graph, 0.85, Some(&sanctuary_view));
+        assert_eq!(
+            sanctuary_dir.clearance_gate,
+            ClearanceGate::ReadOnlySanctuary
+        );
         match kernel.evaluate_proposal(&massive_tangential, &sanctuary_dir, &graph) {
             ActionVerdict::Denied {
                 socratic_challenge, ..

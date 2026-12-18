@@ -8,9 +8,8 @@ use mod_exocortex::{
 use mod_sensory_ingest::DailyClaimLedger;
 use symbiote_core::{
     ArtifactNode, ArtifactRole, ChurnSignature, DomainId, GraphDelta, IntentExecutionGraph,
-    IntentLifecycleState, IntentNode, InvariantStatus, MirrorState, PostureAxis,
-    ProjectScopeNode, SessionTrajectoryDelta, TelemetryEventType, ThesisNode, VerificationNode,
-    VerificationStatus,
+    IntentLifecycleState, IntentNode, InvariantStatus, MirrorState, PostureAxis, ProjectScopeNode,
+    SessionTrajectoryDelta, TelemetryEventType, ThesisNode, VerificationNode, VerificationStatus,
 };
 use uuid::Uuid;
 
@@ -55,7 +54,9 @@ fn end_to_end_standalone_atomic_projection_and_regeneration() {
     );
     let graph = build_bottleneck_graph();
 
-    let (directive, receipts) = host.tick_and_realize(1_700_000_100, &graph, 0.25, None).unwrap();
+    let (directive, receipts) = host
+        .tick_and_realize(1_700_000_100, &graph, 0.25, None)
+        .unwrap();
     assert_eq!(directive.operating_mode, OperatingMode::StandaloneGraphOnly);
     assert_eq!(receipts.len(), 3);
     assert!(lens_path.exists());
@@ -63,7 +64,8 @@ fn end_to_end_standalone_atomic_projection_and_regeneration() {
     // Failure Mode 2: rogue agent deletes projected file; next tick regenerates it
     fs::remove_file(&lens_path).unwrap();
     assert!(!lens_path.exists());
-    host.tick_and_realize(1_700_000_105, &graph, 0.25, None).unwrap();
+    host.tick_and_realize(1_700_000_105, &graph, 0.25, None)
+        .unwrap();
     assert!(lens_path.exists());
     let contents = fs::read_to_string(&lens_path).unwrap();
     assert!(contents.contains("verify_cargo_test"));
@@ -130,7 +132,9 @@ fn end_to_end_symbiotic_sanctuary_and_camera_rehydration() {
     assert_eq!(expired_dir.clearance_gate, ClearanceGate::Unrestricted);
     assert!(!host.embodied.safety_envelope.e_stop_engaged);
 
-    let report = host.inspection_report().expect("inspection report available");
+    let report = host
+        .inspection_report()
+        .expect("inspection report available");
     assert_eq!(report.drivers.len(), 3);
 }
 
@@ -165,8 +169,14 @@ fn end_to_end_mcp_verification_proof_clears_bottleneck_in_mod01() {
         .flush_to_mod01(1_700_000_210, &mut graph, &mut ledger)
         .unwrap();
     assert_eq!(fail_signals.len(), 1);
-    assert_eq!(fail_signals[0].event_type, TelemetryEventType::SessionAborted);
-    assert_eq!(fail_signals[0].invariant_status, symbiote_core::InvariantStatus::BrokenConstraint);
+    assert_eq!(
+        fail_signals[0].event_type,
+        TelemetryEventType::SessionAborted
+    );
+    assert_eq!(
+        fail_signals[0].invariant_status,
+        symbiote_core::InvariantStatus::BrokenConstraint
+    );
     assert!(fail_signals[0].convergence_ratio < 0.1);
     assert_eq!(graph.verifications[0].status, VerificationStatus::Untested);
 
@@ -586,7 +596,10 @@ fn test_theory_crystallization_theta_growth() {
         graph.theses[0].crystallization_score
     );
     assert_eq!(graph.theses[0].contradiction_count, 0);
-    assert_eq!(graph.dominant_churn_signature(), ChurnSignature::LeafRefinement);
+    assert_eq!(
+        graph.dominant_churn_signature(),
+        ChurnSignature::LeafRefinement
+    );
     assert!(graph.slice_bottleneck().is_none());
 
     let mut host = ExocortexHost::default();
@@ -673,7 +686,10 @@ fn test_standalone_mode_clean_execution() {
     );
     assert!(matches!(
         check_res,
-        mod_exocortex::McpResponse::ToolResult { is_error: false, .. }
+        mod_exocortex::McpResponse::ToolResult {
+            is_error: false,
+            ..
+        }
     ));
 
     // Record completed session delta via MCP and flush cleanly
@@ -697,7 +713,10 @@ fn test_standalone_mode_clean_execution() {
     );
     assert!(matches!(
         record_res,
-        mod_exocortex::McpResponse::ToolResult { is_error: false, .. }
+        mod_exocortex::McpResponse::ToolResult {
+            is_error: false,
+            ..
+        }
     ));
     assert!((graph.mean_crystallization_theta() - 0.72).abs() < 1e-5);
 
@@ -757,7 +776,10 @@ fn test_read_only_mcp_record_delta_flushes_into_graph_c() {
     );
     assert!(matches!(
         res,
-        mod_exocortex::McpResponse::ToolResult { is_error: false, .. }
+        mod_exocortex::McpResponse::ToolResult {
+            is_error: false,
+            ..
+        }
     ));
 
     let mut ledger = DailyClaimLedger::default();
@@ -768,7 +790,9 @@ fn test_read_only_mcp_record_delta_flushes_into_graph_c() {
 
 #[test]
 fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
-    use mod_exocortex::{CrossProjectDriftKind, FederatedConsensusEngine, RESOURCE_FEDERATED_ALIGNMENT};
+    use mod_exocortex::{
+        CrossProjectDriftKind, FederatedConsensusEngine, RESOURCE_FEDERATED_ALIGNMENT,
+    };
     use symbiote_core::ArenaScope;
 
     let mut auth_graph = IntentExecutionGraph::with_arena(
@@ -961,7 +985,10 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
     );
     match theory_res {
         mod_exocortex::McpResponse::ToolResult { content, .. } => {
-            assert!(!content["federated_drift_warnings"].as_array().unwrap().is_empty());
+            assert!(!content["federated_drift_warnings"]
+                .as_array()
+                .unwrap()
+                .is_empty());
         }
         other => panic!("unexpected MCP component theory response: {other:?}"),
     }
@@ -1037,11 +1064,7 @@ fn test_project_graph_bin_portability_and_isolation() {
 
     let mut engine = FederatedConsensusEngine::new();
     engine
-        .mount_arena_from_file(
-            "Project_A",
-            Some("work_environment".to_string()),
-            &bin_path,
-        )
+        .mount_arena_from_file("Project_A", Some("work_environment".to_string()), &bin_path)
         .unwrap();
     assert_eq!(engine.mounted_arena_count(), 1);
     assert!(engine
@@ -1174,10 +1197,9 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
     backend_engine.mount_repository("repo_work_api", "proj_backend_platform", api_repo_2);
     let report = backend_engine.rollup_into_environment_graph(&mut env_graph);
 
-    assert!(env_graph
-        .artifacts
-        .iter()
-        .all(|a| !a.label.contains("secret_work_file.rs") && !a.label.contains("migration_notes.md")));
+    assert!(env_graph.artifacts.iter().all(
+        |a| !a.label.contains("secret_work_file.rs") && !a.label.contains("migration_notes.md")
+    ));
     let slice = report
         .environment_bottleneck
         .expect("WorkEnvironment graph must detect cross-project oscillation");

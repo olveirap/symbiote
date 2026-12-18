@@ -1,7 +1,7 @@
 use mod_exocortex::{
-    load_project_graph_bin, save_project_graph_bin, ActionKind, ActionVerdict,
-    ActorActionProposal, ClearanceGate, ExocortexConfig, ExocortexDirective,
-    ExocortexDriver, ExocortexHost, FederatedAlignmentReport, WorkstationArenaDriver,
+    load_project_graph_bin, save_project_graph_bin, ActionKind, ActionVerdict, ActorActionProposal,
+    ClearanceGate, ExocortexConfig, ExocortexDirective, ExocortexDriver, ExocortexHost,
+    FederatedAlignmentReport, WorkstationArenaDriver,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -9,9 +9,8 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use symbiote_core::{
-    uuid::Uuid, ArenaScope, ArtifactNode, ArtifactRole, DomainId, GraphDelta,
-    IntentExecutionGraph, IntentLifecycleState, InvariantStatus, SessionTrajectoryDelta,
-    VerificationStatus,
+    uuid::Uuid, ArenaScope, ArtifactNode, ArtifactRole, DomainId, GraphDelta, IntentExecutionGraph,
+    IntentLifecycleState, InvariantStatus, SessionTrajectoryDelta, VerificationStatus,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +33,9 @@ enum Command {
     },
     Hook {
         event: HookEvent,
+        workspace: Option<PathBuf>,
+    },
+    RecoverLocks {
         workspace: Option<PathBuf>,
     },
 }
@@ -77,6 +79,7 @@ fn help_text() -> String {
         "  symbioted inspect [--workspace <path>] [--json]\n",
         "  symbioted mcp-stdio [--workspace <path>]\n",
         "  symbioted hook <session-start|pre-invocation|pre-tool-use|post-tool-use> [--workspace <path>]\n",
+        "  symbioted recover-locks [--workspace <path>]\n",
         "  symbioted --version | --help\n"
     )
     .to_string()
@@ -102,7 +105,12 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             let workspace = parse_workspace_flag(&args[2..])?;
             Ok(Command::Hook { event, workspace })
         }
-        other => Err(format!("Unknown subcommand '{other}'. Run 'symbioted --help'.")),
+        "recover-locks" => Ok(Command::RecoverLocks {
+            workspace: parse_workspace_flag(&args[1..])?,
+        }),
+        other => Err(format!(
+            "Unknown subcommand '{other}'. Run 'symbioted --help'."
+        )),
     }
 }
 
@@ -437,8 +445,7 @@ fn process_mcp_lines<R: BufRead, W: Write>(
 ) -> Result<(), String> {
     let (graph_path, _) = graph_paths(workspace);
     let mut graph = load_or_create_workspace_graph(workspace);
-    let (mut host, mut directive, _) =
-        build_host_and_tick(workspace, &graph, now_unix_seconds())?;
+    let (mut host, mut directive, _) = build_host_and_tick(workspace, &graph, now_unix_seconds())?;
 
     for line_res in reader.lines() {
         let line = line_res.map_err(|e| format!("Failed reading MCP stdin: {e}"))?;
@@ -447,9 +454,9 @@ fn process_mcp_lines<R: BufRead, W: Write>(
             continue;
         }
 
-        if let Some(reply) =
-            host.workstation
-                .handle_json_rpc_message(trimmed, &directive, &mut graph)
+        if let Some(reply) = host
+            .workstation
+            .handle_json_rpc_message(trimmed, &directive, &mut graph)
         {
             writeln!(writer, "{reply}").map_err(|e| format!("Failed writing MCP stdout: {e}"))?;
             writer
@@ -738,7 +745,10 @@ fn handle_hook_event(
             .get("tool_name")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let tool_input = payload.get("tool_input").cloned().unwrap_or_else(|| json!({}));
+        let tool_input = payload
+            .get("tool_input")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
         if apply_post_tool_observation(&mut graph, tool_name, &tool_input, &payload, now_utc) {
             let (graph_path, _) = graph_paths(&ws);
             save_project_graph_bin(&graph, &graph_path).map_err(|e| e.to_string())?;
@@ -774,7 +784,10 @@ fn handle_hook_event(
                 .get("tool_name")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let tool_input = payload.get("tool_input").cloned().unwrap_or_else(|| json!({}));
+            let tool_input = payload
+                .get("tool_input")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             let action_kind = classify_tool_action(tool_name, &tool_input);
             let target_path = extract_target_path(&tool_input);
             let matched_artifact = match_artifact_id(&graph, target_path.as_deref());
@@ -820,6 +833,18 @@ fn handle_hook_event(
         }
         HookEvent::PostToolUse => Ok(json!({})),
     }
+}
+
+fn run_recover_locks(workspace: Option<&Path>) -> Result<String, String> {
+    let ws = resolve_workspace_root(workspace, None);
+    let unlocked = mod_exocortex::recover_or_release_all_locks(&ws).map_err(|e| e.to_string())?;
+    let unlocked_files: Vec<String> = unlocked.iter().map(|p| p.display().to_string()).collect();
+    serde_json::to_string_pretty(&json!({
+        "status": "recovered",
+        "workspace": ws.display().to_string(),
+        "unlocked_files": unlocked_files,
+    }))
+    .map_err(|e| e.to_string())
 }
 
 fn run_cli(args: &[String]) -> Result<i32, String> {
@@ -868,6 +893,11 @@ fn run_cli(args: &[String]) -> Result<i32, String> {
             let mut input = String::new();
             let _ = io::stdin().read_to_string(&mut input);
             let out = handle_hook_event(event, workspace.as_deref(), &input)?;
+            println!("{out}");
+            Ok(0)
+        }
+        Command::RecoverLocks { workspace } => {
+            let out = run_recover_locks(workspace.as_deref())?;
             println!("{out}");
             Ok(0)
         }
@@ -974,11 +1004,15 @@ mod tests {
 
         let plan_reply: Value = serde_json::from_str(lines[1]).unwrap();
         assert_eq!(plan_reply["result"]["isError"], false);
-        assert_eq!(plan_reply["result"]["structuredContent"]["upserted_intents"], 1);
+        assert_eq!(
+            plan_reply["result"]["structuredContent"]["upserted_intents"],
+            1
+        );
 
         let lens_reply: Value = serde_json::from_str(lines[2]).unwrap();
         assert_eq!(lens_reply["result"]["isError"], false);
-        let persisted = load_project_graph_bin(&ws.join(".symbiote").join("project_graph.bin")).unwrap();
+        let persisted =
+            load_project_graph_bin(&ws.join(".symbiote").join("project_graph.bin")).unwrap();
         assert_eq!(persisted.intents.len(), 1);
         assert_eq!(persisted.verifications.len(), 1);
         assert!(ws.join(".symbiote").join("active_lens.md").is_file());
@@ -1094,7 +1128,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pre_deny["decision"], "deny");
-        assert!(pre_deny["systemMessage"].as_str().unwrap().contains("cargo test parser"));
+        assert!(pre_deny["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("cargo test parser"));
 
         // Running test command is allowed as verification escape hatch
         let pre_verify = handle_hook_event(
@@ -1108,6 +1145,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pre_verify["decision"], "allow");
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn cli_recover_locks_restores_readonly_files_after_crash() {
+        let ws = temp_ws("recover_locks");
+        let impl_file = ws.join("src").join("lib.rs");
+        fs::create_dir_all(impl_file.parent().unwrap()).unwrap();
+        fs::write(&impl_file, "pub fn ok() {}\n").unwrap();
+
+        let mut locks = mod_exocortex::WorkspaceLockManager::new(ws.clone());
+        assert!(locks.lock_implementation_file("src/lib.rs").unwrap());
+        assert!(mod_exocortex::is_file_readonly(&impl_file).unwrap());
+
+        let out = run_recover_locks(Some(&ws)).unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["status"], "recovered");
+        assert_eq!(parsed["unlocked_files"].as_array().unwrap().len(), 1);
+        assert!(!mod_exocortex::is_file_readonly(&impl_file).unwrap());
 
         let _ = fs::remove_dir_all(&ws);
     }

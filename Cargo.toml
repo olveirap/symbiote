@@ -24,10 +24,19 @@ path = "tests/harness_interposition.rs"
 name = "recursive_hierarchy"
 path = "tests/recursive_hierarchy.rs"
 
+[[test]]
+name = "e2e_work_stories"
+path = "tests/e2e_work_stories.rs"
+
 [dev-dependencies]
 symbiote_core = { workspace = true, features = ["std"] }
 mod_exocortex = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
+mod_sensory_ingest = { path = "crates/mod_sensory_ingest" }
+symbiote_semantic_provider = { path = "crates/symbiote_semantic_provider" }
+uuid = { workspace = true, features = ["std", "v4", "serde"] }
+sha2.workspace = true
+tempfile = "3.27.0"
 
 [workspace]
 resolver = "2"

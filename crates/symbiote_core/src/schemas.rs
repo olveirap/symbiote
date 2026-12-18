@@ -144,7 +144,9 @@ impl CanonicalActivityCategory {
 }
 
 /// Epistemic reliability tier attached to every ingested claim or boundary event.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
 pub enum SourceTrustTier {
     /// Uncorroborated freeform journal/note claim. Trust multiplier \tau = 0.50 (caps effective \eta <= 0.50).
     #[default]
@@ -253,7 +255,9 @@ pub enum TelemetryEventType {
 }
 
 /// Canonical engineering & work-rhythm domain slots (`0..=8`).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
 pub enum DomainId {
     #[default]
     #[serde(rename = "architecture", alias = "elem_steel")]
@@ -366,7 +370,9 @@ pub struct SemanticTag {
 }
 
 /// Objective invariant verification status (`mod-01-sensory-ingest` & `mod-02-kinetic-baseline`).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
 pub enum InvariantStatus {
     /// Action satisfied an external objective check (e.g., test suite passed, recall deck completed, milestone criteria met).
     #[default]
@@ -414,7 +420,10 @@ pub struct TelemetrySignal {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum IntentLifecycleState {
     /// Inferred from freeform daily notes; does NOT accrue ValorVsAvoidance penalties until promoted.
-    Candidate { inferred_at_utc: u64, mention_count: u8 },
+    Candidate {
+        inferred_at_utc: u64,
+        mention_count: u8,
+    },
     /// Explicitly confirmed by user or promoted via 1-click boundary prompt.
     #[default]
     ActiveCrucible,
@@ -425,7 +434,9 @@ pub enum IntentLifecycleState {
 }
 
 /// Verification gate status for a `VerificationNode` in Graph $C$ (`symbiote_core`).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
 pub enum VerificationStatus {
     #[default]
     Untested,
@@ -717,7 +728,11 @@ pub enum ArenaScope {
     #[serde(rename = "project", alias = "Project", alias = "DomainCategory")]
     Project,
     /// Level 3: Root work environment rolling up project trajectories and cross-project equilibrium.
-    #[serde(rename = "work_environment", alias = "WorkEnvironment", alias = "LifelongMeta")]
+    #[serde(
+        rename = "work_environment",
+        alias = "WorkEnvironment",
+        alias = "LifelongMeta"
+    )]
     WorkEnvironment,
 }
 
@@ -945,7 +960,11 @@ impl IntentExecutionGraph {
     /// Operator `realize(delta)` mutating Graph $C$ with rehydrated domain telemetry.
     pub fn realize(&mut self, delta: &GraphDelta) {
         for scope in &delta.upserted_scopes {
-            if let Some(existing) = self.scopes.iter_mut().find(|s| s.scope_id == scope.scope_id) {
+            if let Some(existing) = self
+                .scopes
+                .iter_mut()
+                .find(|s| s.scope_id == scope.scope_id)
+            {
                 for dep in &scope.upstream_contract_dependencies {
                     if !existing.upstream_contract_dependencies.contains(dep) {
                         existing.upstream_contract_dependencies.push(dep.clone());
@@ -1293,12 +1312,7 @@ impl IntentExecutionGraph {
             InvariantStatus::UnverifiedChurn => {}
         }
         let delta = GraphDelta {
-            artifact_churn_updates: vec![(
-                artifact_id.to_string(),
-                churn_delta,
-                eta,
-                timestamp,
-            )],
+            artifact_churn_updates: vec![(artifact_id.to_string(), churn_delta, eta, timestamp)],
             verification_status_updates,
             ..Default::default()
         };
@@ -1392,12 +1406,17 @@ impl IntentExecutionGraph {
             .unwrap_or_else(|| intent_id.to_string())
     }
 
-    fn detect_boundary_shockwave(&self, window: &[SessionTrajectoryDelta]) -> Option<BottleneckSlice> {
+    fn detect_boundary_shockwave(
+        &self,
+        window: &[SessionTrajectoryDelta],
+    ) -> Option<BottleneckSlice> {
         for idx in (0..window.len()).rev() {
             let contract_sess = &window[idx];
             for contract_id in &contract_sess.touched_artifact_ids {
-                let Some(contract_art) =
-                    self.artifacts.iter().find(|a| &a.artifact_id == contract_id)
+                let Some(contract_art) = self
+                    .artifacts
+                    .iter()
+                    .find(|a| &a.artifact_id == contract_id)
                 else {
                     continue;
                 };
@@ -1415,10 +1434,8 @@ impl IntentExecutionGraph {
                     continue;
                 }
 
-                let contract_theses = self.theses_for_artifact_or_intents(
-                    contract_id,
-                    &contract_art.linked_intent_ids,
-                );
+                let contract_theses = self
+                    .theses_for_artifact_or_intents(contract_id, &contract_art.linked_intent_ids);
                 let contract_thesis_ids: Vec<&str> = contract_theses
                     .iter()
                     .map(|t| t.thesis_id.as_str())
@@ -1428,9 +1445,9 @@ impl IntentExecutionGraph {
                     .scopes
                     .iter()
                     .filter(|s| {
-                        s.upstream_contract_dependencies
-                            .iter()
-                            .any(|dep| dep == contract_id || contract_thesis_ids.contains(&dep.as_str()))
+                        s.upstream_contract_dependencies.iter().any(|dep| {
+                            dep == contract_id || contract_thesis_ids.contains(&dep.as_str())
+                        })
                     })
                     .map(|s| s.scope_id.as_str())
                     .collect();
@@ -1580,7 +1597,10 @@ impl IntentExecutionGraph {
         None
     }
 
-    fn detect_oscillating_conflict(&self, window: &[SessionTrajectoryDelta]) -> Option<BottleneckSlice> {
+    fn detect_oscillating_conflict(
+        &self,
+        window: &[SessionTrajectoryDelta],
+    ) -> Option<BottleneckSlice> {
         let mut best: Option<(f32, &str, BottleneckSlice)> = None;
 
         for art in &self.artifacts {
@@ -1846,8 +1866,7 @@ impl IntentExecutionGraph {
                 .filter(|a| a.linked_intent_ids.contains(&intent.intent_id))
                 .collect();
 
-            if linked_arts.is_empty()
-                || linked_arts.iter().all(|a| a.mean_convergence_eta <= 1e-5)
+            if linked_arts.is_empty() || linked_arts.iter().all(|a| a.mean_convergence_eta <= 1e-5)
             {
                 let artifact_label = linked_arts
                     .first()
@@ -1881,7 +1900,10 @@ impl IntentExecutionGraph {
     /// Promotes a `Candidate` intent into `ActiveCrucible` via explicit user or Mod-03 action.
     pub fn promote_candidate(&mut self, intent_id: &str) -> bool {
         if let Some(intent) = self.intents.iter_mut().find(|i| i.intent_id == intent_id) {
-            if matches!(intent.lifecycle_state, IntentLifecycleState::Candidate { .. }) {
+            if matches!(
+                intent.lifecycle_state,
+                IntentLifecycleState::Candidate { .. }
+            ) {
                 intent.lifecycle_state = IntentLifecycleState::ActiveCrucible;
                 return true;
             }
@@ -1892,7 +1914,10 @@ impl IntentExecutionGraph {
     /// Discards a `Candidate` thought into `Pruned` so it never clutters active bottlenecks.
     pub fn prune_candidate(&mut self, intent_id: &str) -> bool {
         if let Some(intent) = self.intents.iter_mut().find(|i| i.intent_id == intent_id) {
-            if matches!(intent.lifecycle_state, IntentLifecycleState::Candidate { .. }) {
+            if matches!(
+                intent.lifecycle_state,
+                IntentLifecycleState::Candidate { .. }
+            ) {
                 intent.lifecycle_state = IntentLifecycleState::Pruned;
                 return true;
             }
@@ -1901,17 +1926,13 @@ impl IntentExecutionGraph {
     }
 
     /// Returns unpromoted `Candidate` intents whose inferred age is at least `stale_after_secs`.
-    pub fn stale_candidate_goals(
-        &self,
-        now_utc: u64,
-        stale_after_secs: u64,
-    ) -> Vec<&IntentNode> {
+    pub fn stale_candidate_goals(&self, now_utc: u64, stale_after_secs: u64) -> Vec<&IntentNode> {
         self.intents
             .iter()
             .filter(|intent| match intent.lifecycle_state {
-                IntentLifecycleState::Candidate { inferred_at_utc, .. } => {
-                    now_utc.saturating_sub(inferred_at_utc) >= stale_after_secs
-                }
+                IntentLifecycleState::Candidate {
+                    inferred_at_utc, ..
+                } => now_utc.saturating_sub(inferred_at_utc) >= stale_after_secs,
                 _ => false,
             })
             .collect()
@@ -2047,7 +2068,9 @@ impl IntentExecutionGraph {
         let active_bottleneck = self.slice_bottleneck();
         let dominant_churn_signature = active_bottleneck
             .as_ref()
-            .map_or(ChurnSignature::LeafRefinement, |b| b.churn_signature.clone());
+            .map_or(ChurnSignature::LeafRefinement, |b| {
+                b.churn_signature.clone()
+            });
 
         let domain_category = self
             .domain_category
@@ -2082,7 +2105,8 @@ impl IntentExecutionGraph {
             return;
         }
 
-        if self.arena_scope == ArenaScope::Repository && summary.arena_scope == ArenaScope::Session {
+        if self.arena_scope == ArenaScope::Repository && summary.arena_scope == ArenaScope::Session
+        {
             self.realize(&GraphDelta {
                 upserted_scopes: summary.scopes.clone(),
                 upserted_theses: summary.exported_theses.clone(),
@@ -2093,11 +2117,9 @@ impl IntentExecutionGraph {
             });
 
             for delta in &summary.recent_trajectories {
-                if self
-                    .trajectory_history
-                    .iter()
-                    .any(|d| d.session_id == delta.session_id && d.timestamp_utc == delta.timestamp_utc)
-                {
+                if self.trajectory_history.iter().any(|d| {
+                    d.session_id == delta.session_id && d.timestamp_utc == delta.timestamp_utc
+                }) {
                     continue;
                 }
                 self.record_session_delta(delta.clone());
@@ -2132,10 +2154,7 @@ impl IntentExecutionGraph {
         }
 
         let mut upserted_artifacts = summary.exported_contracts.clone();
-        let has_existing_proxy = self
-            .artifacts
-            .iter()
-            .any(|a| a.artifact_id == proxy_art_id);
+        let has_existing_proxy = self.artifacts.iter().any(|a| a.artifact_id == proxy_art_id);
         upserted_artifacts.push(ArtifactNode {
             artifact_id: proxy_art_id.clone(),
             label: summary.arena_id.clone(),
@@ -2276,7 +2295,13 @@ impl IntentExecutionGraph {
         let theses_to_preserve: Vec<(String, f32, u32)> = if !is_boundary_strain {
             sanitized_theses
                 .iter()
-                .map(|t| (t.thesis_id.clone(), t.crystallization_score, t.contradiction_count))
+                .map(|t| {
+                    (
+                        t.thesis_id.clone(),
+                        t.crystallization_score,
+                        t.contradiction_count,
+                    )
+                })
                 .collect()
         } else {
             Vec::new()
@@ -2296,11 +2321,7 @@ impl IntentExecutionGraph {
                 ..Default::default()
             });
         }
-        if !self
-            .artifacts
-            .iter()
-            .any(|a| a.artifact_id == proj_art_id)
-        {
+        if !self.artifacts.iter().any(|a| a.artifact_id == proj_art_id) {
             upserted_artifacts.push(ArtifactNode {
                 artifact_id: proj_art_id.clone(),
                 label: proj_scope_id.clone(),
@@ -2569,7 +2590,10 @@ pub fn normalize_posture_vector(map: &mut BTreeMap<PostureAxis, f64>) {
             *entry = 0.0;
         }
     }
-    let sum: f64 = PostureAxis::ALL.iter().map(|a| map.get(a).copied().unwrap_or(0.0)).sum();
+    let sum: f64 = PostureAxis::ALL
+        .iter()
+        .map(|a| map.get(a).copied().unwrap_or(0.0))
+        .sum();
     if sum <= f64::EPSILON {
         for axis in PostureAxis::ALL {
             map.insert(axis, 0.25);
@@ -2707,7 +2731,6 @@ impl BehavioralPolarity {
     }
 }
 
-
 /// Concrete Graph $C$ commitment chosen at Turn 3 of Socratic Communion (`mod-03` & `mod-04`).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[allow(non_camel_case_types)]
@@ -2736,7 +2759,6 @@ impl TrialCommitmentType {
     }
 }
 
-
 /// Origin channel that initialized an [`OathDeclaration`].
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OathSource {
@@ -2760,9 +2782,7 @@ pub enum CrucibleWinCondition {
         max_overrides: u8,
     },
     /// Legacy/sustained polarity check.
-    SustainPolarity {
-        min_score: f32,
-    },
+    SustainPolarity { min_score: f32 },
 }
 
 impl Default for CrucibleWinCondition {
@@ -2788,7 +2808,6 @@ pub struct OathDeclaration {
     pub source: OathSource,
     pub declared_at_utc: u64,
 }
-
 
 /// Active declared Crucible trial window (`mod-02-kinetic-baseline`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

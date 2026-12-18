@@ -8,9 +8,7 @@
 use std::io::Cursor;
 
 use qrcode::{Color, QrCode};
-use symbiote_core::{
-    ContinuityError, TrajectoryContinuityFrame, CONTINUITY_FRAME_SIZE,
-};
+use symbiote_core::{ContinuityError, TrajectoryContinuityFrame, CONTINUITY_FRAME_SIZE};
 
 /// URI prefix for compact Workstation Pacing Calibration tokens.
 pub const CONTINUITY_URI_PREFIX: &str = "symbiote-cal://v1/";
@@ -201,7 +199,9 @@ impl VisualContinuityCodec {
 
     /// Decodes a 128x128 RGB/RGBA PNG Calibration Badge back into [`TrajectoryContinuityFrame`],
     /// verifying its magic tag and CRC32 checksum.
-    pub fn decode_badge_png(png_bytes: &[u8]) -> Result<TrajectoryContinuityFrame, ContinuityError> {
+    pub fn decode_badge_png(
+        png_bytes: &[u8],
+    ) -> Result<TrajectoryContinuityFrame, ContinuityError> {
         let decoder = png::Decoder::new(Cursor::new(png_bytes));
         let mut reader = decoder
             .read_info()
@@ -260,7 +260,8 @@ impl VisualContinuityCodec {
             return Err(ContinuityError::MalformedBadgePng);
         }
         let expected_crc = crc32fast::hash(&payload[0..100]);
-        let found_crc = u32::from_be_bytes([payload[100], payload[101], payload[102], payload[103]]);
+        let found_crc =
+            u32::from_be_bytes([payload[100], payload[101], payload[102], payload[103]]);
         if expected_crc != found_crc {
             return Err(ContinuityError::InvalidBadgeChecksum);
         }
@@ -390,9 +391,7 @@ mod tests {
 
         // URI codec: symbiote-cal://v1/<128-char-base64url>
         let uri = VisualContinuityCodec::to_uri(&frame);
-        let b64_part = uri
-            .strip_prefix(CONTINUITY_URI_PREFIX)
-            .expect("uri prefix");
+        let b64_part = uri.strip_prefix(CONTINUITY_URI_PREFIX).expect("uri prefix");
         assert_eq!(b64_part.len(), 128);
         let from_uri = VisualContinuityCodec::from_uri(&uri).expect("decode uri");
         assert_eq!(from_uri, frame);
@@ -494,7 +493,10 @@ mod tests {
         );
 
         let mut bad_char_uri = valid_uri.clone();
-        bad_char_uri.replace_range(CONTINUITY_URI_PREFIX.len()..CONTINUITY_URI_PREFIX.len() + 1, "!");
+        bad_char_uri.replace_range(
+            CONTINUITY_URI_PREFIX.len()..CONTINUITY_URI_PREFIX.len() + 1,
+            "!",
+        );
         assert_eq!(
             VisualContinuityCodec::from_uri(&bad_char_uri),
             Err(ContinuityError::MalformedUri)

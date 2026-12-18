@@ -132,7 +132,9 @@ fn merge_passive_metadata_json(left: &str, right: &str) -> String {
         return left.to_string();
     };
     if let (Some(l_paths), Some(r_paths)) = (
-        left_val.get_mut("file_paths").and_then(|v| v.as_array_mut()),
+        left_val
+            .get_mut("file_paths")
+            .and_then(|v| v.as_array_mut()),
         right_val.get("file_paths").and_then(|v| v.as_array()),
     ) {
         for item in r_paths {
@@ -197,7 +199,10 @@ impl FreeformNoteChannel {
     }
 
     /// Drains changed Markdown files using an explicit UTC timestamp (deterministic for offline/test runs).
-    pub fn drain_envelopes_at(&mut self, observed_at_utc: u64) -> Result<Vec<IngestEnvelope>, IngestError> {
+    pub fn drain_envelopes_at(
+        &mut self,
+        observed_at_utc: u64,
+    ) -> Result<Vec<IngestEnvelope>, IngestError> {
         let mut envelopes = Vec::new();
 
         for (uri, mut md, ts) in std::mem::take(&mut self.staged_batches) {
@@ -213,12 +218,11 @@ impl FreeformNoteChannel {
                 paths.sort();
                 for path in paths {
                     let uri = path.to_string_lossy().replace('\\', "/");
-                    let mut raw_md = fs::read_to_string(&path).map_err(|e| {
-                        IngestError::PluginFailure {
+                    let mut raw_md =
+                        fs::read_to_string(&path).map_err(|e| IngestError::PluginFailure {
                             plugin_id: Self::CHANNEL_ID.to_string(),
                             reason: format!("failed to read note '{}': {e}", path.display()),
-                        }
-                    })?;
+                        })?;
                     if let Some(env) = self.build_if_changed(uri, &mut raw_md, observed_at_utc) {
                         envelopes.push(env);
                     }
@@ -235,6 +239,7 @@ impl FreeformNoteChannel {
         raw_markdown: &mut String,
         observed_at_utc: u64,
     ) -> Option<IngestEnvelope> {
+        *raw_markdown = normalize_line_endings(raw_markdown);
         if raw_markdown.len() > MAX_BODY_BYTES {
             let boundary = floor_char_boundary(raw_markdown, MAX_BODY_BYTES);
             raw_markdown.truncate(boundary);
@@ -489,7 +494,7 @@ impl IngestionChannel for ProofAttachmentChannel {
                             ))
                         })?;
                     let hash = resolve_proof_digest(&manifest)?;
-                    let key = path.to_string_lossy().to_string();
+                    let key = path.to_string_lossy().replace('\\', "/");
                     if self.seen_proofs.get(&key) == Some(&hash) {
                         continue;
                     }
@@ -526,6 +531,10 @@ fn resolve_proof_digest(manifest: &ProofDropManifest) -> Result<[u8; 32], Ingest
     Err(IngestError::MalformedPayload(
         "proof attachment missing non-zero content_sha256 or artifact_bytes_utf8".to_string(),
     ))
+}
+
+fn normalize_line_endings(input: &str) -> String {
+    input.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {

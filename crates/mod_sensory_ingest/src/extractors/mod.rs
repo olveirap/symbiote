@@ -72,19 +72,22 @@ impl EnvelopeParts {
                 channel_id: envelope.channel_id.clone(),
                 event_kind: BoundaryEventKind::Commit,
                 observed_at_utc: envelope.observed_at_utc,
-                raw_magnitude: raw_markdown.lines().filter(|l| !l.trim().is_empty()).count().max(1)
-                    as f64,
+                raw_magnitude: raw_markdown
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .count()
+                    .max(1) as f64,
                 trust_tier: envelope.trust_tier,
                 category_hint: None,
                 body: raw_markdown.clone(),
                 file_paths: Some(vec![document_uri.clone()]),
             }),
-            EnvelopePayload::VerificationProofAttachment { .. } => Err(
-                IngestError::MalformedPayload(
+            EnvelopePayload::VerificationProofAttachment { .. } => {
+                Err(IngestError::MalformedPayload(
                     "VerificationProofAttachment must be processed via ProofVerifier::attach_proof"
                         .to_string(),
-                ),
-            ),
+                ))
+            }
         }
     }
 }
@@ -177,14 +180,12 @@ fn matches_target_hint(
         return false;
     }
     if rec.claim_id.eq_ignore_ascii_case(hint_lower)
-        || rec
-            .linked_intent_id
-            .as_deref()
-            .is_some_and(|id| id.to_lowercase().contains(hint_lower) || hint_lower.contains(&id.to_lowercase()))
-        || rec
-            .linked_artifact_id
-            .as_deref()
-            .is_some_and(|id| id.to_lowercase().contains(hint_lower) || hint_lower.contains(&id.to_lowercase()))
+        || rec.linked_intent_id.as_deref().is_some_and(|id| {
+            id.to_lowercase().contains(hint_lower) || hint_lower.contains(&id.to_lowercase())
+        })
+        || rec.linked_artifact_id.as_deref().is_some_and(|id| {
+            id.to_lowercase().contains(hint_lower) || hint_lower.contains(&id.to_lowercase())
+        })
         || rec.canonical_summary.to_lowercase().contains(hint_lower)
         || rec.normalized_source_line.contains(hint_lower)
     {
@@ -382,20 +383,17 @@ impl NoteBatchReconciler {
         })
         .to_string();
 
-        let extraction = symbiote_semantic_provider::extract_structured_typed::<
-            P,
-            BatchExtractionOutput,
-            _,
-        >(
-            provider,
-            NOTE_EXTRACTION_SYSTEM_CONSTRAINT,
-            &ledger_context,
-            |_| heuristic_extract_note_batch(raw_markdown),
-        )
-        .map_err(|e| IngestError::PluginFailure {
-            plugin_id: "note_batch_reconciler".to_string(),
-            reason: e.to_string(),
-        })?;
+        let extraction =
+            symbiote_semantic_provider::extract_structured_typed::<P, BatchExtractionOutput, _>(
+                provider,
+                NOTE_EXTRACTION_SYSTEM_CONSTRAINT,
+                &ledger_context,
+                |_| heuristic_extract_note_batch(raw_markdown),
+            )
+            .map_err(|e| IngestError::PluginFailure {
+                plugin_id: "note_batch_reconciler".to_string(),
+                reason: e.to_string(),
+            })?;
 
         let mut report = NoteReconciliationReport::default();
 
@@ -498,18 +496,17 @@ impl NoteBatchReconciler {
                         .push(ReconciliationOutcome::AmbiguousOverlap { conflict });
                 }
                 ExtractedEntryKind::ActivityClaim => {
-                    if let Some(conflicting_idx) = find_conflicting_prior_claim(
-                        &entry,
-                        norm,
-                        &prior_doc_claims,
-                        provider,
-                    ) {
+                    if let Some(conflicting_idx) =
+                        find_conflicting_prior_claim(&entry, norm, &prior_doc_claims, provider)
+                    {
                         let prior = prior_doc_claims.remove(conflicting_idx);
                         let conflict = AmbiguityConflict {
                             conflict_id: Uuid::new_v4(),
                             existing_claim_summary: format!(
                                 "{} (mag={}, eta={:.2})",
-                                prior.canonical_summary, prior.raw_magnitude, prior.convergence_ratio
+                                prior.canonical_summary,
+                                prior.raw_magnitude,
+                                prior.convergence_ratio
                             ),
                             incoming_raw_excerpt: entry.raw_excerpt,
                             candidate_category: entry.category,
@@ -565,16 +562,20 @@ impl NoteBatchReconciler {
                             ),
                             DisciplineTier::HighDisciplineGated => {
                                 let eta = match envelope.trust_tier {
-                                    SourceTrustTier::SubjectiveSelfReport => {
-                                        entry.base_convergence_eta.clamp(0.0, SUBJECTIVE_NOTE_ETA_CAP)
-                                    }
+                                    SourceTrustTier::SubjectiveSelfReport => entry
+                                        .base_convergence_eta
+                                        .clamp(0.0, SUBJECTIVE_NOTE_ETA_CAP),
                                     _ => entry.base_convergence_eta.clamp(0.0, 1.0),
                                 };
                                 (envelope.trust_tier, eta, entry.invariant_status, true)
                             }
                         };
 
-                    let claim_id = format!("claim:{}:{}", slugify(&entry.raw_excerpt), envelope.observed_at_utc);
+                    let claim_id = format!(
+                        "claim:{}:{}",
+                        slugify(&entry.raw_excerpt),
+                        envelope.observed_at_utc
+                    );
                     let artifact_id = format!("art:note:{}", slugify(&entry.raw_excerpt));
                     let verif_id = format!("ver:note:{}", slugify(&entry.raw_excerpt));
 
@@ -753,11 +754,13 @@ fn reconcile_extracted_oaths(
             report.explicit_oaths.push(oath.clone());
             report.spawned_crucibles.push(crucible.clone());
             report.graph_deltas.push(delta.clone());
-            report.outcomes.push(ReconciliationOutcome::ExplicitOathDeclared {
-                oath,
-                crucible,
-                graph_delta: delta,
-            });
+            report
+                .outcomes
+                .push(ReconciliationOutcome::ExplicitOathDeclared {
+                    oath,
+                    crucible,
+                    graph_delta: delta,
+                });
         } else {
             let mention_count = match existing_state {
                 Some(IntentLifecycleState::Candidate { mention_count, .. }) => {
@@ -795,17 +798,21 @@ fn reconcile_extracted_oaths(
             };
             report.ambiguity_conflicts.push(conflict.clone());
             report.graph_deltas.push(delta.clone());
-            report.outcomes.push(ReconciliationOutcome::CandidateOathPending {
-                conflict,
-                graph_delta: delta,
-            });
+            report
+                .outcomes
+                .push(ReconciliationOutcome::CandidateOathPending {
+                    conflict,
+                    graph_delta: delta,
+                });
         }
     }
 }
 
 fn default_category_for_polarity(polarity: BehavioralPolarity) -> CanonicalActivityCategory {
     match polarity {
-        BehavioralPolarity::TemperanceVsRecklessness => CanonicalActivityCategory::BoundaryOverdrive,
+        BehavioralPolarity::TemperanceVsRecklessness => {
+            CanonicalActivityCategory::BoundaryOverdrive
+        }
         BehavioralPolarity::DiscernmentVsThrashing => {
             CanonicalActivityCategory::RigorousVerification
         }
@@ -995,10 +1002,9 @@ impl ProofVerifier {
         }
 
         if updated_verification_ids.is_empty() {
-            let fallback_art_id = matched_artifact_ids
-                .first()
-                .cloned()
-                .unwrap_or_else(|| format!("art:proof:{}", slugify(target_intent_or_artifact_hint)));
+            let fallback_art_id = matched_artifact_ids.first().cloned().unwrap_or_else(|| {
+                format!("art:proof:{}", slugify(target_intent_or_artifact_hint))
+            });
             let new_ver_id = format!("ver:proof:{}", slugify(target_intent_or_artifact_hint));
             let mut hashes = BTreeSet::new();
             hashes.insert(*content_sha256);
@@ -1035,15 +1041,16 @@ impl ProofVerifier {
             intent.is_proof_satisfied = true;
             upserted_intents.push(intent);
         }
-        let fallback_proof_domain = upserted_intents
-            .first()
-            .map(|i| i.domain_slot)
-            .unwrap_or(match proof_kind {
-                symbiote_core::ProofKind::AutomatedTestReceipt => DomainId::Verification,
-                symbiote_core::ProofKind::DocumentArtifactHash => DomainId::Research,
-                symbiote_core::ProofKind::PhotoExifReceipt
-                | symbiote_core::ProofKind::GpsTraceLog => DomainId::Delivery,
-            });
+        let fallback_proof_domain =
+            upserted_intents
+                .first()
+                .map(|i| i.domain_slot)
+                .unwrap_or(match proof_kind {
+                    symbiote_core::ProofKind::AutomatedTestReceipt => DomainId::Verification,
+                    symbiote_core::ProofKind::DocumentArtifactHash => DomainId::Research,
+                    symbiote_core::ProofKind::PhotoExifReceipt
+                    | symbiote_core::ProofKind::GpsTraceLog => DomainId::Delivery,
+                });
 
         let artifact_churn_updates = matched_artifact_ids
             .iter()
@@ -1093,7 +1100,10 @@ impl ProofVerifier {
             for claim in &upgraded_claims {
                 let residual_magnitude = (claim.raw_magnitude * 0.50).max(1.0);
                 elevation_signals.push(TelemetrySignal {
-                    signal_id: format!("proof_elevation:{}:{}", envelope.envelope_id, claim.claim_id),
+                    signal_id: format!(
+                        "proof_elevation:{}:{}",
+                        envelope.envelope_id, claim.claim_id
+                    ),
                     source_id: envelope.channel_id.clone(),
                     event_type: TelemetryEventType::ArtifactCommitted,
                     timestamp: proof_ts as i64,
@@ -1106,7 +1116,10 @@ impl ProofVerifier {
                         depth_weight: 0.90,
                         is_high_entropy: false,
                         goal_cosine_distance: 0.10,
-                        salient_excerpt: Some(format!("Verified via {proof_kind:?}: {}", claim.canonical_summary)),
+                        salient_excerpt: Some(format!(
+                            "Verified via {proof_kind:?}: {}",
+                            claim.canonical_summary
+                        )),
                     }),
                 });
             }
@@ -1186,7 +1199,11 @@ fn match_proof_targets(
         }
     }
 
-    (direct_matched_intents, matched_artifacts, matched_verifications)
+    (
+        direct_matched_intents,
+        matched_artifacts,
+        matched_verifications,
+    )
 }
 
 fn targets_already_satisfied(
@@ -1364,20 +1381,44 @@ fn infer_oath_polarity(lower: &str) -> BehavioralPolarity {
         (
             BehavioralPolarity::TemperanceVsRecklessness,
             &[
-                "sleep", "late", "2 am", "2am", "midnight", "burnout", "crunch", "panic",
-                "override", "rest", "all-nighter",
+                "sleep",
+                "late",
+                "2 am",
+                "2am",
+                "midnight",
+                "burnout",
+                "crunch",
+                "panic",
+                "override",
+                "rest",
+                "all-nighter",
             ],
         ),
         (
             BehavioralPolarity::DiscernmentVsThrashing,
             &[
-                "tests", "test ", "verify", "verification", "churn", "thrash", "lint",
-                "invariant", "proof",
+                "tests",
+                "test ",
+                "verify",
+                "verification",
+                "churn",
+                "thrash",
+                "lint",
+                "invariant",
+                "proof",
             ],
         ),
         (
             BehavioralPolarity::ValorVsAvoidance,
-            &["avoid", "ship", "release", "confront", "bottleneck", "deadline", "procrastin"],
+            &[
+                "avoid",
+                "ship",
+                "release",
+                "confront",
+                "bottleneck",
+                "deadline",
+                "procrastin",
+            ],
         ),
         (
             BehavioralPolarity::IntegrityVsRationalization,
@@ -1385,7 +1426,14 @@ fn infer_oath_polarity(lower: &str) -> BehavioralPolarity {
         ),
         (
             BehavioralPolarity::ConstancyVsVolatility,
-            &["abort", "distract", "focus", "switch", "streak", "consistent"],
+            &[
+                "abort",
+                "distract",
+                "focus",
+                "switch",
+                "streak",
+                "consistent",
+            ],
         ),
         (
             BehavioralPolarity::ResilienceVsDespair,
@@ -1428,7 +1476,14 @@ fn infer_oath_duration_hours(lower: &str) -> u32 {
 
 fn clean_oath_label(raw: &str) -> String {
     let mut cleaned = raw.to_string();
-    for tag in ["#oath", "#crucible", "#Oath", "#Crucible", "#OATH", "#CRUCIBLE"] {
+    for tag in [
+        "#oath",
+        "#crucible",
+        "#Oath",
+        "#Crucible",
+        "#OATH",
+        "#CRUCIBLE",
+    ] {
         cleaned = cleaned.replace(tag, "");
     }
     let trimmed = cleaned
@@ -1476,19 +1531,27 @@ const CATEGORY_RULES: &[CategoryRule] = &[
         domain: DomainId::Delivery,
     },
     CategoryRule {
-        keywords: &["walk", "stroll", "lift", "gym", "workout", "cook", "meal", "chores"],
+        keywords: &[
+            "walk", "stroll", "lift", "gym", "workout", "cook", "meal", "chores",
+        ],
         category: CanonicalActivityCategory::SomaticEndurance,
         domain: DomainId::Maintenance,
     },
     CategoryRule {
-        keywords: &[
-            "sleep", "nap", "meditat", "stretch", "rest", "sanctuary",
-        ],
+        keywords: &["sleep", "nap", "meditat", "stretch", "rest", "sanctuary"],
         category: CanonicalActivityCategory::LeisureAndSanctuary,
         domain: DomainId::Recovery,
     },
     CategoryRule {
-        keywords: &["read", "study", "paper", "lecture", "notes", "literature", "theory"],
+        keywords: &[
+            "read",
+            "study",
+            "paper",
+            "lecture",
+            "notes",
+            "literature",
+            "theory",
+        ],
         category: CanonicalActivityCategory::KnowledgeExploration,
         domain: DomainId::Research,
     },
@@ -1498,7 +1561,15 @@ const CATEGORY_RULES: &[CategoryRule] = &[
         domain: DomainId::Verification,
     },
     CategoryRule {
-        keywords: &["implement", "rust", "code", "refactor", "parser", "architecture", "build"],
+        keywords: &[
+            "implement",
+            "rust",
+            "code",
+            "refactor",
+            "parser",
+            "architecture",
+            "build",
+        ],
         category: CanonicalActivityCategory::StructuralDesign,
         domain: DomainId::Architecture,
     },
@@ -1508,9 +1579,7 @@ const CATEGORY_RULES: &[CategoryRule] = &[
         domain: DomainId::Implementation,
     },
     CategoryRule {
-        keywords: &[
-            "meeting", "sync", "call", "email", "review", "coord",
-        ],
+        keywords: &["meeting", "sync", "call", "email", "review", "coord"],
         category: CanonicalActivityCategory::SocialAlignment,
         domain: DomainId::Coordination,
     },
@@ -1527,7 +1596,10 @@ fn classify_text_category(lower: &str) -> (CanonicalActivityCategory, DomainId) 
             return (rule.category, rule.domain);
         }
     }
-    (CanonicalActivityCategory::LeisureAndSanctuary, DomainId::Recovery)
+    (
+        CanonicalActivityCategory::LeisureAndSanctuary,
+        DomainId::Recovery,
+    )
 }
 
 fn extract_numeric_magnitude(lower: &str) -> Option<f64> {
@@ -1542,7 +1614,12 @@ fn extract_numeric_magnitude(lower: &str) -> Option<f64> {
         }
         if let Ok(val) = numeric_prefix.parse::<f64>() {
             let suffix = &cleaned[numeric_prefix.len()..];
-            if suffix == "h" || suffix == "hr" || suffix == "hrs" || suffix == "hour" || suffix == "hours" {
+            if suffix == "h"
+                || suffix == "hr"
+                || suffix == "hrs"
+                || suffix == "hour"
+                || suffix == "hours"
+            {
                 return Some(val * 60.0);
             }
             return Some(val);
@@ -1581,7 +1658,9 @@ fn non_numeric_tokens(lower: &str) -> BTreeSet<String> {
     const STOPWORDS: &[&str] = &["the", "and", "for", "with", "min", "mins", "hours"];
     lower
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|tok| tok.len() >= 3 && !tok.chars().all(|c| c.is_ascii_digit()) && !STOPWORDS.contains(tok))
+        .filter(|tok| {
+            tok.len() >= 3 && !tok.chars().all(|c| c.is_ascii_digit()) && !STOPWORDS.contains(tok)
+        })
         .map(ToString::to_string)
         .collect()
 }

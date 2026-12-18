@@ -18,8 +18,8 @@ use serde::ser::SerializeTuple;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::schemas::{
-    CanonicalActivityCategory, ChurnSignature, DomainId, InvariantStatus, MirrorState,
-    SemanticTag, SourceTrustTier, TelemetryEventType, TelemetrySignal,
+    CanonicalActivityCategory, ChurnSignature, DomainId, InvariantStatus, MirrorState, SemanticTag,
+    SourceTrustTier, TelemetryEventType, TelemetrySignal,
 };
 
 /// Total serialized wire size of [`TrajectoryContinuityFrame`] in bytes.
@@ -169,7 +169,10 @@ impl fmt::Display for ContinuityError {
             Self::InvalidAttestation => write!(f, "Invalid continuity lease attestation"),
             Self::UnknownTerminalKey(id) => write!(f, "Unregistered terminal key: {id:#010x}"),
             Self::CustodyAlreadyCheckedOut => {
-                write!(f, "Continuity lease is already checked out to a peer terminal")
+                write!(
+                    f,
+                    "Continuity lease is already checked out to a peer terminal"
+                )
             }
             Self::NoActiveCheckoutLease => write!(f, "No active checked-out continuity lease"),
             Self::TimestampOutOfRange => write!(f, "Timestamp exceeds u32 UTC wire range"),
@@ -671,7 +674,9 @@ pub fn validate_continuity_inbound(
 
 /// Synthesizes a zero-text verified [`TelemetrySignal`] from an authenticated continuity frame
 /// for consumption by `Mod-02` (`KineticReducer`).
-pub fn synthesize_telemetry_signal_from_frame(frame: &TrajectoryContinuityFrame) -> TelemetrySignal {
+pub fn synthesize_telemetry_signal_from_frame(
+    frame: &TrajectoryContinuityFrame,
+) -> TelemetrySignal {
     let event_type = if (frame.reserved_flags & FLAG_BOUNDARY_OVERRIDDEN) != 0
         || frame.boundary_override_count > 0
     {
@@ -684,8 +689,7 @@ pub fn synthesize_telemetry_signal_from_frame(frame: &TrajectoryContinuityFrame)
 
     let invariant_status = if (frame.reserved_flags & FLAG_BROKEN_CONSTRAINT) != 0 {
         InvariantStatus::BrokenConstraint
-    } else if (frame.reserved_flags & FLAG_INVARIANT_VERIFIED) != 0
-        && frame.verified_gate_count > 0
+    } else if (frame.reserved_flags & FLAG_INVARIANT_VERIFIED) != 0 && frame.verified_gate_count > 0
     {
         InvariantStatus::Verified
     } else {
@@ -700,8 +704,7 @@ pub fn synthesize_telemetry_signal_from_frame(frame: &TrajectoryContinuityFrame)
 
     let domain_id = DomainId::from_slot(frame.dominant_category).unwrap_or(DomainId::Architecture);
     let theta = frame.crystallization_theta().clamp(0.1, 1.0) as f64;
-    let is_high_entropy =
-        frame.churn_signature_code == 1 || frame.churn_signature_code == 2;
+    let is_high_entropy = frame.churn_signature_code == 1 || frame.churn_signature_code == 2;
     let goal_cosine_distance = if frame.churn_signature_code == 3 {
         0.85
     } else {
@@ -766,9 +769,18 @@ mod tests {
     #[test]
     fn test_continuity_frame_exact_96_byte_layout_and_q16_precision() {
         assert_eq!(core::mem::size_of::<TrajectoryContinuityFrame>(), 96);
-        assert_eq!(core::mem::offset_of!(TrajectoryContinuityFrame, monotonic_seq), 24);
-        assert_eq!(core::mem::offset_of!(TrajectoryContinuityFrame, issued_at_utc), 28);
-        assert_eq!(core::mem::offset_of!(TrajectoryContinuityFrame, signature), 32);
+        assert_eq!(
+            core::mem::offset_of!(TrajectoryContinuityFrame, monotonic_seq),
+            24
+        );
+        assert_eq!(
+            core::mem::offset_of!(TrajectoryContinuityFrame, issued_at_utc),
+            28
+        );
+        assert_eq!(
+            core::mem::offset_of!(TrajectoryContinuityFrame, signature),
+            32
+        );
 
         // Standard IEEE CRC32 check vector
         assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
@@ -815,7 +827,10 @@ mod tests {
         assert!((decoded.convergence_eta() - 0.8421).abs() < 0.0001);
         assert!((decoded.crystallization_theta() - 0.7312).abs() < 0.0001);
         assert!((decoded.strain_level() - 0.3189).abs() < 0.0001);
-        assert_eq!(decoded.category(), Some(CanonicalActivityCategory::RigorousVerification));
+        assert_eq!(
+            decoded.category(),
+            Some(CanonicalActivityCategory::RigorousVerification)
+        );
         assert_eq!(decoded.mirror_state(), Some(MirrorState::Working));
     }
 

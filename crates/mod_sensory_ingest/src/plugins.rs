@@ -125,11 +125,8 @@ impl InstrumentationPlugin for DevCraftPlugin {
         let sanitized_mag = ArtifactFilter::sanitize_magnitude(envelope, &ignore_globs);
         let (eta, invariant_status) = Self::compute_eta_and_invariant(&parts.body, sanitized_mag);
 
-        let semantic_tag = HeuristicFallback::classify(
-            parts.file_paths.as_deref(),
-            &parts.body,
-            &self.goal_index,
-        );
+        let semantic_tag =
+            HeuristicFallback::classify(parts.file_paths.as_deref(), &parts.body, &self.goal_index);
 
         let signal = TelemetrySignal {
             signal_id: parts.signal_id.clone(),
@@ -195,17 +192,29 @@ impl GeneralKnowledgePlugin {
             return (explicit_eta, invariant_status);
         }
 
-        let completion_markers = ["- [x]", "## ", "### ", "@cite", "[[", "theorem", "synthesis:"];
-        let churn_markers = ["rewrite", "rephrase", "scratch", "wip", "draft_loop", "thrash"];
+        let completion_markers = [
+            "- [x]",
+            "## ",
+            "### ",
+            "@cite",
+            "[[",
+            "theorem",
+            "synthesis:",
+        ];
+        let churn_markers = [
+            "rewrite",
+            "rephrase",
+            "scratch",
+            "wip",
+            "draft_loop",
+            "thrash",
+        ];
 
         let completions = completion_markers
             .iter()
             .filter(|m| lower.contains(**m))
             .count();
-        let churn_hits = churn_markers
-            .iter()
-            .filter(|m| lower.contains(**m))
-            .count();
+        let churn_hits = churn_markers.iter().filter(|m| lower.contains(**m)).count();
 
         let eta = match invariant_status {
             InvariantStatus::Verified => {
@@ -254,11 +263,8 @@ impl InstrumentationPlugin for GeneralKnowledgePlugin {
             raw_eta
         };
 
-        let mut semantic_tag = HeuristicFallback::classify(
-            parts.file_paths.as_deref(),
-            &parts.body,
-            &self.goal_index,
-        );
+        let mut semantic_tag =
+            HeuristicFallback::classify(parts.file_paths.as_deref(), &parts.body, &self.goal_index);
         if parts.file_paths.is_none() {
             semantic_tag.domain_id = DomainId::Research;
         }
