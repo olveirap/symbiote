@@ -3,24 +3,16 @@
     "enabled": true,
     "SessionStart": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "symbioted hook session-start",
-            "timeout": 5
-          }
-        ]
+        "type": "command",
+        "command": "symbioted hook session-start",
+        "timeout": 5
       }
     ],
     "PreInvocation": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "symbioted hook pre-invocation",
-            "timeout": 5
-          }
-        ]
+        "type": "command",
+        "command": "symbioted hook pre-invocation",
+        "timeout": 5
       }
     ],
     "PreToolUse": [
