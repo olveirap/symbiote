@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - develop
   pull_request:
 
 concurrency:
@@ -37,7 +38,10 @@ jobs:
         run: cargo check -p symbiote_core --no-default-features
 
       - name: Run Clippy across workspace
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Verify work-safe hygiene guard
+        run: cargo test --test work_safe_hygiene
 
   build-and-test:
     name: Build & Test (${{ matrix.os }})
@@ -68,3 +72,6 @@ jobs:
 
       - name: Run E2E governance user stories
         run: cargo test --test e2e_work_stories
+
+      - name: Run black-box binary interposer and SIGKILL recovery E2E tests
+        run: cargo test -p symbioted --test e2e_binary_interposer

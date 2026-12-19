@@ -2,8 +2,8 @@ use std::fs;
 use std::time::Instant;
 
 use mod_exocortex::{
-    ActionKind, ActionVerdict, ClearanceGate, ExocortexConfig, ExocortexHost, McpRequest,
-    OperatingMode, OutboundMessageProposal, SymbioteLeaseView, WorkstationArenaDriver,
+    commit_graph_delta, ActionKind, ActionVerdict, ClearanceGate, ExocortexConfig, ExocortexHost,
+    McpRequest, OperatingMode, SymbioteLeaseView, WorkstationArenaDriver,
 };
 use mod_sensory_ingest::DailyClaimLedger;
 use symbiote_core::{
@@ -19,7 +19,7 @@ fn build_bottleneck_graph() -> IntentExecutionGraph {
         intent_id: "intent_exocortex".to_string(),
         label: "Ship Exocortex Manifold".to_string(),
         domain_slot: DomainId::Architecture,
-        lifecycle_state: IntentLifecycleState::ActiveCrucible,
+        lifecycle_state: IntentLifecycleState::StrictContract,
         deadline_window_active: true,
         ..Default::default()
     });
@@ -58,7 +58,7 @@ fn end_to_end_standalone_atomic_projection_and_regeneration() {
         .tick_and_realize(1_700_000_100, &graph, 0.25, None)
         .unwrap();
     assert_eq!(directive.operating_mode, OperatingMode::StandaloneGraphOnly);
-    assert_eq!(receipts.len(), 3);
+    assert_eq!(receipts.len(), 1);
     assert!(lens_path.exists());
 
     // Failure Mode 2: rogue agent deletes projected file; next tick regenerates it
@@ -74,7 +74,7 @@ fn end_to_end_standalone_atomic_projection_and_regeneration() {
 }
 
 #[test]
-fn end_to_end_symbiotic_sanctuary_and_camera_rehydration() {
+fn end_to_end_symbiotic_recovery_halt_and_workstation_rehydration() {
     let mut host = ExocortexHost::default();
     let mut graph = build_bottleneck_graph();
     let mut ledger = DailyClaimLedger::default();
@@ -82,39 +82,35 @@ fn end_to_end_symbiotic_sanctuary_and_camera_rehydration() {
     let view = SymbioteLeaseView {
         lease_timestamp_utc: 2_000,
         ttl_seconds: 60,
-        mirror_state: MirrorState::Sanctuary,
+        mirror_state: MirrorState::RecoveryHalt,
         dominant_posture: PostureAxis::Preservation,
         strain_score: 0.93,
-        active_polarity_trial: None,
+        active_strict_focus: None,
     };
 
     let (directive, _) = host
         .tick_and_realize(2_010, &graph, 0.80, Some(&view))
         .unwrap();
     assert_eq!(directive.operating_mode, OperatingMode::SymbioticPaired);
-    assert_eq!(directive.clearance_gate, ClearanceGate::ReadOnlySanctuary);
-    assert!(host.comms.inbound_hold_active);
-    assert!(host.embodied.safety_envelope.e_stop_engaged);
-    assert_eq!(host.embodied.safety_envelope.max_velocity_ratio, 0.0);
+    assert_eq!(directive.clearance_gate, ClearanceGate::ReadOnlyHalt);
 
-    let comms_verdict = host.comms.evaluate_outbound_dispatch(
-        "slack_bot",
-        OutboundMessageProposal {
-            channel: "#ops".to_string(),
-            recipient_count: 5,
-            summary: "Deploy notice".to_string(),
+    // Workstation verification proof rehydrates through Mod-01 ProofVerifier and clears Graph C bottleneck
+    host.workstation.handle_mcp_request(
+        McpRequest::CallTool {
+            name: "symbiote_record_verification".to_string(),
+            arguments: serde_json::json!({
+                "verification_id": "verify_cargo_test",
+                "passed": true,
+                "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                "now_utc": 2_015
+            }),
         },
         &directive,
         &graph,
     );
-    assert!(matches!(comms_verdict, ActionVerdict::Denied { .. }));
-
-    // Camera verification rehydrates through Mod-01 ProofVerifier and resolves Graph C verification
-    host.embodied
-        .record_camera_verification(2_015, "verify_cargo_test", [0x11; 32], true);
     let signals = host
         .flush_to_mod01(2_015, &mut graph, &mut ledger)
-        .expect("camera proof accepted by Mod-01 ProofVerifier");
+        .expect("verification proof accepted by Mod-01 ProofVerifier");
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].timestamp, 2_015);
     assert!(signals[0].raw_magnitude > 0.0);
@@ -130,12 +126,11 @@ fn end_to_end_symbiotic_sanctuary_and_camera_rehydration() {
         OperatingMode::StandaloneGraphOnly
     );
     assert_eq!(expired_dir.clearance_gate, ClearanceGate::Unrestricted);
-    assert!(!host.embodied.safety_envelope.e_stop_engaged);
 
     let report = host
         .inspection_report()
         .expect("inspection report available");
-    assert_eq!(report.drivers.len(), 3);
+    assert_eq!(report.drivers.len(), 1);
 }
 
 #[test]
@@ -237,57 +232,63 @@ fn evaluate_proposal_latency_under_two_milliseconds() {
 #[test]
 fn test_multi_session_oscillating_feature_conflict() {
     let mut graph = IntentExecutionGraph::new(50.0);
-    graph.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "repo_core_api".to_string(),
-            upstream_contract_dependencies: vec![],
-        }],
-        upserted_theses: vec![ThesisNode {
-            thesis_id: "thesis_session_state".to_string(),
-            scope_id: "repo_core_api".to_string(),
-            statement: "Session claims remain immutable across OAuth and Billing passes"
-                .to_string(),
-            linked_intent_ids: vec!["intent_oauth".to_string(), "intent_billing".to_string()],
-            linked_artifact_ids: vec!["artifact_session_rs".to_string()],
-            contradiction_count: 0,
-            crystallization_score: 0.60,
-        }],
-        upserted_intents: vec![
-            IntentNode {
-                intent_id: "intent_oauth".to_string(),
-                label: "OAuth Session Binding".to_string(),
-                domain_slot: DomainId::Architecture,
-                deadline_window_active: true,
-                lifecycle_state: IntentLifecycleState::ActiveCrucible,
+    commit_graph_delta(
+        &mut graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "repo_core_api".to_string(),
+                upstream_contract_dependencies: vec![],
+            }],
+            upserted_theses: vec![ThesisNode {
+                thesis_id: "thesis_session_state".to_string(),
+                scope_id: "repo_core_api".to_string(),
+                statement: "Session claims remain immutable across OAuth and Billing passes"
+                    .to_string(),
+                linked_intent_ids: vec!["intent_oauth".to_string(), "intent_billing".to_string()],
+                linked_artifact_ids: vec!["artifact_session_rs".to_string()],
+                contradiction_count: 0,
+                crystallization_score: 0.60,
+            }],
+            upserted_intents: vec![
+                IntentNode {
+                    intent_id: "intent_oauth".to_string(),
+                    label: "OAuth Session Binding".to_string(),
+                    domain_slot: DomainId::Architecture,
+                    deadline_window_active: true,
+                    lifecycle_state: IntentLifecycleState::StrictContract,
+                    ..Default::default()
+                },
+                IntentNode {
+                    intent_id: "intent_billing".to_string(),
+                    label: "Billing Entitlement Sync".to_string(),
+                    domain_slot: DomainId::Implementation,
+                    deadline_window_active: true,
+                    lifecycle_state: IntentLifecycleState::StrictContract,
+                    ..Default::default()
+                },
+            ],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "artifact_session_rs".to_string(),
+                label: "src/session.rs".to_string(),
+                linked_intent_ids: vec!["intent_oauth".to_string(), "intent_billing".to_string()],
+                role: ArtifactRole::BoundaryContract,
+                scope_id: Some("repo_core_api".to_string()),
                 ..Default::default()
-            },
-            IntentNode {
-                intent_id: "intent_billing".to_string(),
-                label: "Billing Entitlement Sync".to_string(),
-                domain_slot: DomainId::Implementation,
-                deadline_window_active: true,
-                lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            }],
+            upserted_verifications: vec![VerificationNode {
+                verification_id: "ver_session_contract".to_string(),
+                label: "cargo test session_contract".to_string(),
+                linked_artifact_id: "artifact_session_rs".to_string(),
+                status: VerificationStatus::Untested,
+                last_run_at: 0,
                 ..Default::default()
-            },
-        ],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "artifact_session_rs".to_string(),
-            label: "src/session.rs".to_string(),
-            linked_intent_ids: vec!["intent_oauth".to_string(), "intent_billing".to_string()],
-            role: ArtifactRole::BoundaryContract,
-            scope_id: Some("repo_core_api".to_string()),
+            }],
             ..Default::default()
-        }],
-        upserted_verifications: vec![VerificationNode {
-            verification_id: "ver_session_contract".to_string(),
-            label: "cargo test session_contract".to_string(),
-            linked_artifact_id: "artifact_session_rs".to_string(),
-            status: VerificationStatus::Untested,
-            last_run_at: 0,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
 
     // Simulate alternating sessions A -> B -> A with boundary churn
     for (sess_id, intent_id, ts) in [
@@ -374,75 +375,81 @@ fn test_multi_session_oscillating_feature_conflict() {
 #[test]
 fn test_multi_project_boundary_shockwave() {
     let mut graph = IntentExecutionGraph::new(50.0);
-    graph.realize(&GraphDelta {
-        upserted_scopes: vec![
-            ProjectScopeNode {
+    commit_graph_delta(
+        &mut graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![
+                ProjectScopeNode {
+                    scope_id: "repo_shared_auth".to_string(),
+                    upstream_contract_dependencies: vec![],
+                },
+                ProjectScopeNode {
+                    scope_id: "repo_web_client".to_string(),
+                    upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
+                },
+                ProjectScopeNode {
+                    scope_id: "repo_mobile".to_string(),
+                    upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
+                },
+            ],
+            upserted_theses: vec![ThesisNode {
+                thesis_id: "thesis_shared_token".to_string(),
                 scope_id: "repo_shared_auth".to_string(),
-                upstream_contract_dependencies: vec![],
-            },
-            ProjectScopeNode {
-                scope_id: "repo_web_client".to_string(),
-                upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
-            },
-            ProjectScopeNode {
-                scope_id: "repo_mobile".to_string(),
-                upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
-            },
-        ],
-        upserted_theses: vec![ThesisNode {
-            thesis_id: "thesis_shared_token".to_string(),
-            scope_id: "repo_shared_auth".to_string(),
-            statement: "Auth token payload preserves backward-compatible v1 sub/exp claims"
-                .to_string(),
-            linked_intent_ids: vec!["intent_auth_contract".to_string()],
-            linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
-            contradiction_count: 0,
-            crystallization_score: 0.70,
-        }],
-        upserted_artifacts: vec![
-            ArtifactNode {
-                artifact_id: "art_shared_token_schema".to_string(),
-                label: "token_schema.proto".to_string(),
+                statement: "Auth token payload preserves backward-compatible v1 sub/exp claims"
+                    .to_string(),
                 linked_intent_ids: vec!["intent_auth_contract".to_string()],
-                role: ArtifactRole::BoundaryContract,
-                scope_id: Some("repo_shared_auth".to_string()),
-                ..Default::default()
-            },
-            ArtifactNode {
-                artifact_id: "art_web_session".to_string(),
-                label: "web/src/session.ts".to_string(),
-                role: ArtifactRole::InternalImplementation,
-                scope_id: Some("repo_web_client".to_string()),
-                ..Default::default()
-            },
-            ArtifactNode {
-                artifact_id: "art_mobile_session".to_string(),
-                label: "mobile/SessionClient.kt".to_string(),
-                role: ArtifactRole::InternalImplementation,
-                scope_id: Some("repo_mobile".to_string()),
-                ..Default::default()
-            },
-        ],
-        upserted_verifications: vec![
-            VerificationNode {
-                verification_id: "ver_web_e2e".to_string(),
-                label: "web_client_contract_tests".to_string(),
-                linked_artifact_id: "art_web_session".to_string(),
-                status: VerificationStatus::Passing,
-                last_run_at: 100,
-                ..Default::default()
-            },
-            VerificationNode {
-                verification_id: "ver_mobile_e2e".to_string(),
-                label: "mobile_client_contract_tests".to_string(),
-                linked_artifact_id: "art_mobile_session".to_string(),
-                status: VerificationStatus::Passing,
-                last_run_at: 100,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    });
+                linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
+                contradiction_count: 0,
+                crystallization_score: 0.70,
+            }],
+            upserted_artifacts: vec![
+                ArtifactNode {
+                    artifact_id: "art_shared_token_schema".to_string(),
+                    label: "token_schema.proto".to_string(),
+                    linked_intent_ids: vec!["intent_auth_contract".to_string()],
+                    role: ArtifactRole::BoundaryContract,
+                    scope_id: Some("repo_shared_auth".to_string()),
+                    ..Default::default()
+                },
+                ArtifactNode {
+                    artifact_id: "art_web_session".to_string(),
+                    label: "web/src/session.ts".to_string(),
+                    role: ArtifactRole::InternalImplementation,
+                    scope_id: Some("repo_web_client".to_string()),
+                    ..Default::default()
+                },
+                ArtifactNode {
+                    artifact_id: "art_mobile_session".to_string(),
+                    label: "mobile/SessionClient.kt".to_string(),
+                    role: ArtifactRole::InternalImplementation,
+                    scope_id: Some("repo_mobile".to_string()),
+                    ..Default::default()
+                },
+            ],
+            upserted_verifications: vec![
+                VerificationNode {
+                    verification_id: "ver_web_e2e".to_string(),
+                    label: "web_client_contract_tests".to_string(),
+                    linked_artifact_id: "art_web_session".to_string(),
+                    status: VerificationStatus::Passing,
+                    last_run_at: 100,
+                    ..Default::default()
+                },
+                VerificationNode {
+                    verification_id: "ver_mobile_e2e".to_string(),
+                    label: "mobile_client_contract_tests".to_string(),
+                    linked_artifact_id: "art_mobile_session".to_string(),
+                    status: VerificationStatus::Passing,
+                    last_run_at: 100,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
 
     // Upstream repo mutates the BoundaryContract, then two downstream repos fail verification
     graph.record_session_delta(SessionTrajectoryDelta {
@@ -504,70 +511,76 @@ fn test_multi_project_boundary_shockwave() {
 #[test]
 fn test_theory_crystallization_theta_growth() {
     let mut graph = IntentExecutionGraph::new(50.0);
-    graph.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "repo_payments".to_string(),
-            upstream_contract_dependencies: vec![],
-        }],
-        upserted_theses: vec![ThesisNode {
-            thesis_id: "thesis_idempotency".to_string(),
-            scope_id: "repo_payments".to_string(),
-            statement: "All payment handlers share an immutable IdempotencyKey contract"
-                .to_string(),
-            linked_intent_ids: vec![
-                "feat_1_stripe".to_string(),
-                "feat_2_refunds".to_string(),
-                "feat_3_webhooks".to_string(),
-                "feat_4_invoices".to_string(),
-            ],
-            linked_artifact_ids: vec![
-                "art_idempotency_trait".to_string(),
-                "art_payment_handlers".to_string(),
-            ],
-            contradiction_count: 0,
-            crystallization_score: 0.50,
-        }],
-        upserted_intents: (1..=4)
-            .map(|idx| IntentNode {
-                intent_id: match idx {
-                    1 => "feat_1_stripe".to_string(),
-                    2 => "feat_2_refunds".to_string(),
-                    3 => "feat_3_webhooks".to_string(),
-                    _ => "feat_4_invoices".to_string(),
+    commit_graph_delta(
+        &mut graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "repo_payments".to_string(),
+                upstream_contract_dependencies: vec![],
+            }],
+            upserted_theses: vec![ThesisNode {
+                thesis_id: "thesis_idempotency".to_string(),
+                scope_id: "repo_payments".to_string(),
+                statement: "All payment handlers share an immutable IdempotencyKey contract"
+                    .to_string(),
+                linked_intent_ids: vec![
+                    "feat_1_stripe".to_string(),
+                    "feat_2_refunds".to_string(),
+                    "feat_3_webhooks".to_string(),
+                    "feat_4_invoices".to_string(),
+                ],
+                linked_artifact_ids: vec![
+                    "art_idempotency_trait".to_string(),
+                    "art_payment_handlers".to_string(),
+                ],
+                contradiction_count: 0,
+                crystallization_score: 0.50,
+            }],
+            upserted_intents: (1..=4)
+                .map(|idx| IntentNode {
+                    intent_id: match idx {
+                        1 => "feat_1_stripe".to_string(),
+                        2 => "feat_2_refunds".to_string(),
+                        3 => "feat_3_webhooks".to_string(),
+                        _ => "feat_4_invoices".to_string(),
+                    },
+                    label: format!("Payment Feature {idx}"),
+                    domain_slot: DomainId::Architecture,
+                    deadline_window_active: false,
+                    lifecycle_state: IntentLifecycleState::Fulfilled,
+                    ..Default::default()
+                })
+                .collect(),
+            upserted_artifacts: vec![
+                ArtifactNode {
+                    artifact_id: "art_idempotency_trait".to_string(),
+                    label: "src/contracts/idempotency.rs".to_string(),
+                    role: ArtifactRole::BoundaryContract,
+                    scope_id: Some("repo_payments".to_string()),
+                    ..Default::default()
                 },
-                label: format!("Payment Feature {idx}"),
-                domain_slot: DomainId::Architecture,
-                deadline_window_active: false,
-                lifecycle_state: IntentLifecycleState::Fulfilled,
+                ArtifactNode {
+                    artifact_id: "art_payment_handlers".to_string(),
+                    label: "src/handlers/payments.rs".to_string(),
+                    role: ArtifactRole::InternalImplementation,
+                    scope_id: Some("repo_payments".to_string()),
+                    ..Default::default()
+                },
+            ],
+            upserted_verifications: vec![VerificationNode {
+                verification_id: "ver_payments".to_string(),
+                label: "cargo test payments".to_string(),
+                linked_artifact_id: "art_payment_handlers".to_string(),
+                status: VerificationStatus::Untested,
+                last_run_at: 0,
                 ..Default::default()
-            })
-            .collect(),
-        upserted_artifacts: vec![
-            ArtifactNode {
-                artifact_id: "art_idempotency_trait".to_string(),
-                label: "src/contracts/idempotency.rs".to_string(),
-                role: ArtifactRole::BoundaryContract,
-                scope_id: Some("repo_payments".to_string()),
-                ..Default::default()
-            },
-            ArtifactNode {
-                artifact_id: "art_payment_handlers".to_string(),
-                label: "src/handlers/payments.rs".to_string(),
-                role: ArtifactRole::InternalImplementation,
-                scope_id: Some("repo_payments".to_string()),
-                ..Default::default()
-            },
-        ],
-        upserted_verifications: vec![VerificationNode {
-            verification_id: "ver_payments".to_string(),
-            label: "cargo test payments".to_string(),
-            linked_artifact_id: "art_payment_handlers".to_string(),
-            status: VerificationStatus::Untested,
-            last_run_at: 0,
+            }],
             ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
 
     for (idx, intent_id) in [
         "feat_1_stripe",
@@ -616,38 +629,44 @@ fn test_theory_crystallization_theta_growth() {
 fn test_standalone_mode_clean_execution() {
     let mut host = ExocortexHost::default();
     let mut graph = IntentExecutionGraph::new(50.0);
-    graph.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "repo_electron_ide".to_string(),
-            upstream_contract_dependencies: vec![],
-        }],
-        upserted_theses: vec![ThesisNode {
-            thesis_id: "thesis_ipc_bridge".to_string(),
-            scope_id: "repo_electron_ide".to_string(),
-            statement: "IPC handlers validate JSON schemas before dispatching tool calls"
-                .to_string(),
-            linked_intent_ids: vec!["intent_pi_harness".to_string()],
-            linked_artifact_ids: vec!["art_ipc_ts".to_string()],
-            contradiction_count: 0,
-            crystallization_score: 0.60,
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_ipc_ts".to_string(),
-            label: "src/ipc_bridge.ts".to_string(),
-            role: ArtifactRole::InternalImplementation,
-            scope_id: Some("repo_electron_ide".to_string()),
+    commit_graph_delta(
+        &mut graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "repo_electron_ide".to_string(),
+                upstream_contract_dependencies: vec![],
+            }],
+            upserted_theses: vec![ThesisNode {
+                thesis_id: "thesis_ipc_bridge".to_string(),
+                scope_id: "repo_electron_ide".to_string(),
+                statement: "IPC handlers validate JSON schemas before dispatching tool calls"
+                    .to_string(),
+                linked_intent_ids: vec!["intent_pi_harness".to_string()],
+                linked_artifact_ids: vec!["art_ipc_ts".to_string()],
+                contradiction_count: 0,
+                crystallization_score: 0.60,
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_ipc_ts".to_string(),
+                label: "src/ipc_bridge.ts".to_string(),
+                role: ArtifactRole::InternalImplementation,
+                scope_id: Some("repo_electron_ide".to_string()),
+                ..Default::default()
+            }],
+            upserted_verifications: vec![VerificationNode {
+                verification_id: "ver_ipc_ts".to_string(),
+                label: "vitest ipc_bridge".to_string(),
+                linked_artifact_id: "art_ipc_ts".to_string(),
+                status: VerificationStatus::Untested,
+                last_run_at: 0,
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        upserted_verifications: vec![VerificationNode {
-            verification_id: "ver_ipc_ts".to_string(),
-            label: "vitest ipc_bridge".to_string(),
-            linked_artifact_id: "art_ipc_ts".to_string(),
-            status: VerificationStatus::Untested,
-            last_run_at: 0,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
 
     let (directive, _) = host.tick_and_realize(5_000, &graph, 0.88, None).unwrap();
     assert_eq!(directive.operating_mode, OperatingMode::StandaloneGraphOnly);
@@ -731,29 +750,35 @@ fn test_standalone_mode_clean_execution() {
 fn test_read_only_mcp_record_delta_flushes_into_graph_c() {
     let mut host = ExocortexHost::default();
     let mut graph = IntentExecutionGraph::new(50.0);
-    graph.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "repo_worker".to_string(),
-            upstream_contract_dependencies: vec![],
-        }],
-        upserted_theses: vec![ThesisNode {
-            thesis_id: "thesis_worker".to_string(),
-            scope_id: "repo_worker".to_string(),
-            statement: "Worker jobs remain idempotent".to_string(),
-            linked_intent_ids: vec!["intent_worker".to_string()],
-            linked_artifact_ids: vec!["art_worker_rs".to_string()],
-            contradiction_count: 0,
-            crystallization_score: 0.60,
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_worker_rs".to_string(),
-            label: "src/worker.rs".to_string(),
-            role: ArtifactRole::InternalImplementation,
-            scope_id: Some("repo_worker".to_string()),
+    commit_graph_delta(
+        &mut graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "repo_worker".to_string(),
+                upstream_contract_dependencies: vec![],
+            }],
+            upserted_theses: vec![ThesisNode {
+                thesis_id: "thesis_worker".to_string(),
+                scope_id: "repo_worker".to_string(),
+                statement: "Worker jobs remain idempotent".to_string(),
+                linked_intent_ids: vec!["intent_worker".to_string()],
+                linked_artifact_ids: vec!["art_worker_rs".to_string()],
+                contradiction_count: 0,
+                crystallization_score: 0.60,
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_worker_rs".to_string(),
+                label: "src/worker.rs".to_string(),
+                role: ArtifactRole::InternalImplementation,
+                scope_id: Some("repo_worker".to_string()),
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
 
     let (directive, _) = host.tick_and_realize(2_000, &graph, 0.85, None).unwrap();
     let res = host.workstation.handle_mcp_request(
@@ -801,31 +826,37 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
         Some(DomainId::Architecture),
         50.0,
     );
-    auth_graph.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "repo_shared_auth".to_string(),
-            upstream_contract_dependencies: vec![],
-        }],
-        upserted_theses: vec![ThesisNode {
-            thesis_id: "thesis_shared_token".to_string(),
-            scope_id: "repo_shared_auth".to_string(),
-            statement: "Auth token payload preserves backward-compatible v1 sub/exp claims"
-                .to_string(),
-            linked_intent_ids: vec!["intent_auth_contract".to_string()],
-            linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
-            contradiction_count: 0,
-            crystallization_score: 0.70,
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_shared_token_schema".to_string(),
-            label: "token_schema.proto".to_string(),
-            linked_intent_ids: vec!["intent_auth_contract".to_string()],
-            role: ArtifactRole::BoundaryContract,
-            scope_id: Some("repo_shared_auth".to_string()),
+    mod_exocortex::commit_graph_delta(
+        &mut auth_graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "repo_shared_auth".to_string(),
+                upstream_contract_dependencies: vec![],
+            }],
+            upserted_theses: vec![ThesisNode {
+                thesis_id: "thesis_shared_token".to_string(),
+                scope_id: "repo_shared_auth".to_string(),
+                statement: "Auth token payload preserves backward-compatible v1 sub/exp claims"
+                    .to_string(),
+                linked_intent_ids: vec!["intent_auth_contract".to_string()],
+                linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
+                contradiction_count: 0,
+                crystallization_score: 0.70,
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_shared_token_schema".to_string(),
+                label: "token_schema.proto".to_string(),
+                linked_intent_ids: vec!["intent_auth_contract".to_string()],
+                role: ArtifactRole::BoundaryContract,
+                scope_id: Some("repo_shared_auth".to_string()),
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     auth_graph.record_session_delta(SessionTrajectoryDelta {
         session_id: "fed_auth_change".to_string(),
         timestamp_utc: 200,
@@ -843,28 +874,34 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
         Some(DomainId::Architecture),
         50.0,
     );
-    web_graph.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "repo_web_client".to_string(),
-            upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_web_session".to_string(),
-            label: "web/src/session.ts".to_string(),
-            role: ArtifactRole::InternalImplementation,
-            scope_id: Some("repo_web_client".to_string()),
+    mod_exocortex::commit_graph_delta(
+        &mut web_graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "repo_web_client".to_string(),
+                upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_web_session".to_string(),
+                label: "web/src/session.ts".to_string(),
+                role: ArtifactRole::InternalImplementation,
+                scope_id: Some("repo_web_client".to_string()),
+                ..Default::default()
+            }],
+            upserted_verifications: vec![VerificationNode {
+                verification_id: "ver_web_e2e".to_string(),
+                label: "web_client_contract_tests".to_string(),
+                linked_artifact_id: "art_web_session".to_string(),
+                status: VerificationStatus::Passing,
+                last_run_at: 100,
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        upserted_verifications: vec![VerificationNode {
-            verification_id: "ver_web_e2e".to_string(),
-            label: "web_client_contract_tests".to_string(),
-            linked_artifact_id: "art_web_session".to_string(),
-            status: VerificationStatus::Passing,
-            last_run_at: 100,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     web_graph.record_session_delta(SessionTrajectoryDelta {
         session_id: "fed_web_regression".to_string(),
         timestamp_utc: 210,
@@ -882,28 +919,34 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
         Some(DomainId::Architecture),
         50.0,
     );
-    mobile_graph.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "repo_mobile".to_string(),
-            upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_mobile_session".to_string(),
-            label: "mobile/SessionClient.kt".to_string(),
-            role: ArtifactRole::InternalImplementation,
-            scope_id: Some("repo_mobile".to_string()),
+    mod_exocortex::commit_graph_delta(
+        &mut mobile_graph,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "repo_mobile".to_string(),
+                upstream_contract_dependencies: vec!["art_shared_token_schema".to_string()],
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_mobile_session".to_string(),
+                label: "mobile/SessionClient.kt".to_string(),
+                role: ArtifactRole::InternalImplementation,
+                scope_id: Some("repo_mobile".to_string()),
+                ..Default::default()
+            }],
+            upserted_verifications: vec![VerificationNode {
+                verification_id: "ver_mobile_e2e".to_string(),
+                label: "mobile_client_contract_tests".to_string(),
+                linked_artifact_id: "art_mobile_session".to_string(),
+                status: VerificationStatus::Passing,
+                last_run_at: 100,
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        upserted_verifications: vec![VerificationNode {
-            verification_id: "ver_mobile_e2e".to_string(),
-            label: "mobile_client_contract_tests".to_string(),
-            linked_artifact_id: "art_mobile_session".to_string(),
-            status: VerificationStatus::Passing,
-            last_run_at: 100,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     mobile_graph.record_session_delta(SessionTrajectoryDelta {
         session_id: "fed_mobile_regression".to_string(),
         timestamp_utc: 220,
@@ -1021,25 +1064,31 @@ fn test_project_graph_bin_portability_and_isolation() {
         Some(DomainId::Architecture),
         25.0,
     );
-    project_a.realize(&GraphDelta {
-        upserted_intents: vec![IntentNode {
-            intent_id: "intent_a".to_string(),
-            label: "Build Project A".to_string(),
-            domain_slot: DomainId::Architecture,
-            deadline_window_active: true,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+    mod_exocortex::commit_graph_delta(
+        &mut project_a,
+        "test",
+        0,
+        GraphDelta {
+            upserted_intents: vec![IntentNode {
+                intent_id: "intent_a".to_string(),
+                label: "Build Project A".to_string(),
+                domain_slot: DomainId::Architecture,
+                deadline_window_active: true,
+                lifecycle_state: IntentLifecycleState::StrictContract,
+                ..Default::default()
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_a_main".to_string(),
+                label: "src/project_a_secret.rs".to_string(),
+                linked_intent_ids: vec!["intent_a".to_string()],
+                role: ArtifactRole::InternalImplementation,
+                scope_id: Some("Project_A".to_string()),
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_a_main".to_string(),
-            label: "src/project_a_secret.rs".to_string(),
-            linked_intent_ids: vec!["intent_a".to_string()],
-            role: ArtifactRole::InternalImplementation,
-            scope_id: Some("Project_A".to_string()),
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
 
     // Save directly and also test driver auto-persistence on realize_directive
     save_project_graph_bin(&project_a, &bin_path).unwrap();
@@ -1089,26 +1138,32 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
         50.0,
     )
     .with_parent("proj_backend_platform");
-    api_repo.realize(&GraphDelta {
-        upserted_intents: vec![IntentNode {
-            intent_id: "intent_midnight_sprint".to_string(),
-            label: "Urgent production hotfix".to_string(),
-            domain_slot: DomainId::Delivery,
-            deadline_window_active: true,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+    mod_exocortex::commit_graph_delta(
+        &mut api_repo,
+        "test",
+        0,
+        GraphDelta {
+            upserted_intents: vec![IntentNode {
+                intent_id: "intent_midnight_sprint".to_string(),
+                label: "Urgent production hotfix".to_string(),
+                domain_slot: DomainId::Delivery,
+                deadline_window_active: true,
+                lifecycle_state: IntentLifecycleState::StrictContract,
+                ..Default::default()
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_hotfix_rs".to_string(),
+                label: "src/secret_work_file.rs".to_string(),
+                role: ArtifactRole::InternalImplementation,
+                accumulated_churn: 65.0,
+                mean_convergence_eta: 0.25,
+                last_touched_at: 1_000,
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_hotfix_rs".to_string(),
-            label: "src/secret_work_file.rs".to_string(),
-            role: ArtifactRole::InternalImplementation,
-            accumulated_churn: 65.0,
-            mean_convergence_eta: 0.25,
-            last_touched_at: 1_000,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     api_repo.record_session_delta(SessionTrajectoryDelta {
         session_id: "work_1".to_string(),
         timestamp_utc: 1_000,
@@ -1127,35 +1182,42 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
         50.0,
     )
     .with_parent("proj_infra_platform");
-    docs_repo.realize(&GraphDelta {
-        upserted_theses: vec![ThesisNode {
-            thesis_id: "thesis_schema_safety".to_string(),
-            scope_id: "repo_infra_migration".to_string(),
-            statement: "Preserve reproducible verification invariants across services".to_string(),
-            linked_intent_ids: vec!["intent_infra_audit".to_string()],
-            linked_artifact_ids: vec!["art_infra_spec".to_string()],
-            contradiction_count: 0,
-            crystallization_score: 0.50,
-        }],
-        upserted_intents: vec![IntentNode {
-            intent_id: "intent_infra_audit".to_string(),
-            label: "Verify zero-downtime migration plan".to_string(),
-            domain_slot: DomainId::Verification,
-            deadline_window_active: true,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+    mod_exocortex::commit_graph_delta(
+        &mut docs_repo,
+        "test",
+        0,
+        GraphDelta {
+            upserted_theses: vec![ThesisNode {
+                thesis_id: "thesis_schema_safety".to_string(),
+                scope_id: "repo_infra_migration".to_string(),
+                statement: "Preserve reproducible verification invariants across services"
+                    .to_string(),
+                linked_intent_ids: vec!["intent_infra_audit".to_string()],
+                linked_artifact_ids: vec!["art_infra_spec".to_string()],
+                contradiction_count: 0,
+                crystallization_score: 0.50,
+            }],
+            upserted_intents: vec![IntentNode {
+                intent_id: "intent_infra_audit".to_string(),
+                label: "Verify zero-downtime migration plan".to_string(),
+                domain_slot: DomainId::Verification,
+                deadline_window_active: true,
+                lifecycle_state: IntentLifecycleState::StrictContract,
+                ..Default::default()
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_infra_spec".to_string(),
+                label: "infra/migration_notes.md".to_string(),
+                role: ArtifactRole::InternalImplementation,
+                accumulated_churn: 10.0,
+                mean_convergence_eta: 0.88,
+                last_touched_at: 2_000,
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_infra_spec".to_string(),
-            label: "infra/migration_notes.md".to_string(),
-            role: ArtifactRole::InternalImplementation,
-            accumulated_churn: 10.0,
-            mean_convergence_eta: 0.88,
-            last_touched_at: 2_000,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     docs_repo.record_session_delta(SessionTrajectoryDelta {
         session_id: "infra_1".to_string(),
         timestamp_utc: 2_000,
@@ -1181,7 +1243,7 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
 
     let mut env_graph = IntentExecutionGraph::with_arena(
         "work_environment",
-        ArenaScope::WorkEnvironment,
+        ArenaScope::MetaFederation,
         None,
         50.0,
     );
@@ -1202,7 +1264,7 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
     ));
     let slice = report
         .environment_bottleneck
-        .expect("WorkEnvironment graph must detect cross-project oscillation");
+        .expect("MetaFederation graph must detect cross-project oscillation");
     assert!(matches!(
         slice.churn_signature,
         ChurnSignature::OscillatingConflict { .. }

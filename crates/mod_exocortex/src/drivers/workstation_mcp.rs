@@ -729,14 +729,19 @@ impl WorkstationArenaDriver {
                         } else {
                             VerificationStatus::Failing
                         };
-                        g.realize(&GraphDelta {
-                            verification_status_updates: vec![(
-                                verification_id.clone(),
-                                status,
-                                now_utc,
-                            )],
-                            ..Default::default()
-                        });
+                        let _ = crate::commit_graph_delta(
+                            g,
+                            "workstation_mcp:record_verification",
+                            now_utc,
+                            GraphDelta {
+                                verification_status_updates: vec![(
+                                    verification_id.clone(),
+                                    status,
+                                    now_utc,
+                                )],
+                                ..Default::default()
+                            },
+                        );
                         self.virtual_bottleneck_json =
                             serde_json::to_string_pretty(&g.slice_bottleneck())
                                 .unwrap_or_else(|_| "null".to_string());
@@ -1072,7 +1077,7 @@ impl WorkstationArenaDriver {
                 let lifecycle_state = match item.get("lifecycle_state").and_then(|v| v.as_str()) {
                     Some("Fulfilled") => IntentLifecycleState::Fulfilled,
                     Some("Pruned") => IntentLifecycleState::Pruned,
-                    _ => IntentLifecycleState::ActiveCrucible,
+                    _ => IntentLifecycleState::StrictContract,
                 };
                 delta.upserted_intents.push(IntentNode {
                     intent_id: intent_id.to_string(),
@@ -1171,7 +1176,7 @@ impl WorkstationArenaDriver {
             delta.upserted_artifacts.len(),
             delta.upserted_verifications.len(),
         );
-        g.realize(&delta);
+        let _ = crate::commit_graph_delta(g, "workstation_mcp:plan_upsert", 0, delta);
         let bottleneck = g.slice_bottleneck();
         self.virtual_bottleneck_json =
             serde_json::to_string_pretty(&bottleneck).unwrap_or_else(|_| "null".to_string());
@@ -1263,7 +1268,7 @@ fn tool_definitions_json() -> serde_json::Value {
                                 "label": { "type": "string" },
                                 "domain_slot": { "type": "string" },
                                 "deadline_window_active": { "type": "boolean" },
-                                "lifecycle_state": { "type": "string", "enum": ["ActiveCrucible", "Fulfilled", "Pruned"] }
+                                "lifecycle_state": { "type": "string", "enum": ["StrictContract", "Fulfilled", "Pruned"] }
                             },
                             "required": ["intent_id"]
                         }
@@ -1313,7 +1318,7 @@ fn tool_definitions_json() -> serde_json::Value {
         },
         {
             "name": "symbiote_get_federated_alignment",
-            "description": "Inspect recursive Session -> Repository -> Project -> WorkEnvironment trajectory alignment score, mounted arenas, and drift warnings.",
+            "description": "Inspect recursive Session -> Repository -> Project -> MetaFederation trajectory alignment score, mounted arenas, and drift warnings.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1741,7 +1746,7 @@ mod tests {
             intent_id: "i1".to_string(),
             label: "Implement Exocortex".to_string(),
             domain_slot: DomainId::Architecture,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            lifecycle_state: IntentLifecycleState::StrictContract,
             deadline_window_active: true,
             ..Default::default()
         });
@@ -2291,7 +2296,7 @@ mod tests {
             intent_id: "i_core".into(),
             label: "Core Engine".into(),
             domain_slot: DomainId::Implementation,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            lifecycle_state: IntentLifecycleState::StrictContract,
             ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {

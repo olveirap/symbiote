@@ -23,7 +23,7 @@ flowchart TD
     L0["L0: Session (.symbiote/sessions/<id>.bin)<br/>Intents · Artifacts · Checks · Local Churn · eta · Theta"]
     L1["L1: Repository (.symbiote/project_graph.bin)<br/>Component Scopes · Theses · BoundaryContracts · Leaf Files · Verifications"]
     L2["L2: Project (<project>/.symbiote/project_graph.bin)<br/>Multi-Repo Consensus · Cross-Repo Drift · Proxy Repo Summaries"]
-    L3["L3: WorkEnvironment (<env>/.symbiote/project_graph.bin)<br/>Portfolio Equilibrium · Macro Oscillation · Environment Bottleneck"]
+    L3["L3: MetaFederation (<env>/.symbiote/project_graph.bin)<br/>Portfolio Equilibrium · Macro Oscillation · Environment Bottleneck"]
 
     L0 -->|"Distills full artifacts & checks"| L1
     L1 -->|"Strips leaf paths; exports theses & contracts"| L2
@@ -36,8 +36,8 @@ Every tier uses the same `IntentExecutionGraph` schema—tracking `arena_scope`,
 | :--- | :--- | :--- | :--- | :--- |
 | **L0 — Session** | `session` | `Repository` | Yes | Active intents, touched artifacts, unit checks, local trajectories |
 | **L1 — Repository** | `repository` | `Project` | Yes (locally only) | Repo thesis crystallization ($\Theta$), `BoundaryContract` nodes, bottleneck slice, redacted trajectories |
-| **L2 — Project** | `project` | `WorkEnvironment` | **No** (redacted) | Cross-repo drift warnings (`BoundaryShockwave`), project-level strain & $\eta$ |
-| **L3 — WorkEnvironment** | `work_environment` | `None` (Root) | **No** (redacted) | Shared equilibrium (`contract:environment_equilibrium`), cross-project oscillation, macro bottlenecks |
+| **L2 — Project** | `project` | `MetaFederation` | **No** (redacted) | Cross-repo drift warnings (`BoundaryShockwave`), project-level strain & $\eta$ |
+| **L3 — MetaFederation** | `work_environment` | `None` (Root) | **No** (redacted) | Shared equilibrium (`contract:environment_equilibrium`), cross-project oscillation, macro bottlenecks |
 
 ---
 
@@ -200,7 +200,7 @@ When an AI agent gets stuck in a loop — making repeated unverified edits to `s
 
 ---
 
-### Example 4: Recursive Federation Across Projects (`Session -> Repo -> Project -> WorkEnvironment`)
+### Example 4: Recursive Federation Across Projects (`Session -> Repo -> Project -> MetaFederation`)
 
 Mount nested scopes explicitly or let `symbioted` auto-discover ancestor `.symbiote/project_graph.bin` directories:
 
@@ -222,7 +222,7 @@ symbioted init --workspace C:\src\platform\auth-service --scope session --arena-
 symbioted inspect --workspace C:\src\platform\auth-service
 ```
 
-If an upstream `BoundaryContract` change in `repo_auth` breaks downstream contract checks in `repo_web`, `symbiote_get_federated_alignment` surfaces a **`BoundaryShockwave`** warning across the `Project` and `WorkEnvironment` scopes — without ever leaking internal source file paths upward.
+If an upstream `BoundaryContract` change in `repo_auth` breaks downstream contract checks in `repo_web`, `symbiote_get_federated_alignment` surfaces a **`BoundaryShockwave`** warning across the `Project` and `MetaFederation` scopes — without ever leaking internal source file paths upward.
 
 ---
 
@@ -234,7 +234,7 @@ If an upstream `BoundaryContract` change in `repo_auth` breaks downstream contra
 | `symbioted inspect [--workspace <path>] [--json]` | Display active arena metadata, node counts, $\eta$, $\Theta$, active bottleneck, clearance gate, and discovered 4-layer federation metrics. |
 | `symbioted mcp-stdio [--workspace <path>]` | Start the line-delimited JSON-RPC 2.0 MCP server over stdin/stdout. |
 | `symbioted hook <session-start\|pre-invocation\|pre-tool-use\|post-tool-use> [--workspace <path>]` | Execute harness lifecycle hook evaluation over stdin/stdout JSON. |
-| `symbioted recover-locks [--workspace <path>]` | Restore write permissions on any implementation files listed in `.symbiote/active_locks.json` after a crash. |
+| `symbioted recover-locks [--workspace <path>]` | Restore write permissions on any implementation files listed in `.symbiote/permission_lease.json` after a crash. |
 
 ---
 

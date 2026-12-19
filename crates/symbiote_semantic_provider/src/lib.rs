@@ -10,11 +10,112 @@ use std::error::Error;
 use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Dimensionality of normalized semantic vectors produced across the workspace.
-pub const EMBEDDING_DIM: usize = 384;
+/// Internal dimensionality used strictly inside the disposable [`LatentProjectionSidecar`].
+/// Never exposed on the [`SemanticCapability`] trait or persisted in canonical graph state.
+const INTERNAL_PROJECTION_DIM: usize = 384;
+
+/// Default maximum cached entries retained in a disposable [`LatentProjectionSidecar`].
+pub const DEFAULT_SIDECAR_MAX_ENTRIES: usize = 256;
+
+/// Disposable, non-canonical latent projection sidecar keeping transient dense vectors
+/// completely isolated from canonical symbolic state (`symbiote_core`).
+///
+/// Clearing or dropping this sidecar never mutates canonical graph hashes or symbolic state.
+pub struct LatentProjectionSidecar {
+    max_entries: usize,
+    cache: Mutex<BTreeMap<u64, [f32; INTERNAL_PROJECTION_DIM]>>,
+}
+
+impl Default for LatentProjectionSidecar {
+    fn default() -> Self {
+        Self::new(DEFAULT_SIDECAR_MAX_ENTRIES)
+    }
+}
+
+impl fmt::Debug for LatentProjectionSidecar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LatentProjectionSidecar")
+            .field("max_entries", &self.max_entries)
+            .field("cached_entries", &self.cached_entries())
+            .finish()
+    }
+}
+
+impl LatentProjectionSidecar {
+    /// Creates a new disposable sidecar capped at `max_entries` cached projections.
+    pub fn new(max_entries: usize) -> Self {
+        Self {
+            max_entries: max_entries.max(1),
+            cache: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Scores alignment in `[0.0, 1.0]` between `candidate_text` and each reference statement.
+    pub fn score_alignment(&self, candidate_text: &str, reference_statements: &[&str]) -> Vec<f32> {
+        let cand_vec = self.project(candidate_text);
+        reference_statements
+            .iter()
+            .map(|r| {
+                let ref_vec = self.project(r);
+                cosine_similarity_internal(&cand_vec, &ref_vec).clamp(0.0, 1.0)
+            })
+            .collect()
+    }
+
+    /// Estimates semantic divergence in `[0.0, 1.0]` between an intent statement and recent changes.
+    /// Returns `None` when `recent_changes` is empty.
+    pub fn predict_divergence(
+        &self,
+        intent_statement: &str,
+        recent_changes: &[&str],
+    ) -> Option<f32> {
+        if recent_changes.is_empty() {
+            return None;
+        }
+        let scores = self.score_alignment(intent_statement, recent_changes);
+        let mean_alignment = scores.iter().sum::<f32>() / (scores.len() as f32);
+        Some((1.0 - mean_alignment).clamp(0.0, 1.0))
+    }
+
+    /// Drops all cached transient projection vectors.
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            guard.clear();
+        }
+    }
+
+    /// Number of currently cached transient projections.
+    pub fn cached_entries(&self) -> usize {
+        self.cache.lock().map(|g| g.len()).unwrap_or(0)
+    }
+
+    /// Approximate heap bytes occupied by cached transient projections.
+    pub fn estimated_memory_bytes(&self) -> usize {
+        self.cached_entries() * std::mem::size_of::<[f32; INTERNAL_PROJECTION_DIM]>()
+    }
+
+    fn project(&self, text: &str) -> [f32; INTERNAL_PROJECTION_DIM] {
+        let key = fnv1a_64(text.as_bytes());
+        if let Ok(guard) = self.cache.lock() {
+            if let Some(hit) = guard.get(&key) {
+                return *hit;
+            }
+        }
+        let vec = deterministic_trigram_projection(text);
+        if let Ok(mut guard) = self.cache.lock() {
+            if guard.len() >= self.max_entries {
+                if let Some(&first_key) = guard.keys().next() {
+                    guard.remove(&first_key);
+                }
+            }
+            guard.insert(key, vec);
+        }
+        vec
+    }
+}
 
 /// Hard upper bound for idle semantic footprint under constrained/mobile budgets (30 MiB).
 pub const CONSTRAINED_IDLE_RAM_CAP_BYTES: usize = 30 * 1024 * 1024;
@@ -196,8 +297,24 @@ pub trait SemanticCapability: Send + Sync {
         extract_structured_typed(self, system_constraint, raw_input, fallback_fn)
     }
 
-    /// Computes normalized 384-dim semantic embedding (or deterministic MinHash/trigram vector in `HeuristicOnly` mode).
-    fn embed_text(&self, text: &str) -> Result<[f32; EMBEDDING_DIM], SemanticError>;
+    /// Scores semantic alignment in `[0.0, 1.0]` between `candidate_text` and each entry
+    /// in `reference_statements`, without leaking raw dense embedding vectors across the seam.
+    fn score_alignment(
+        &self,
+        candidate_text: &str,
+        reference_statements: &[&str],
+    ) -> Result<Vec<f32>, SemanticError>;
+
+    /// Optionally predicts semantic divergence in `[0.0, 1.0]` between an intent statement
+    /// and recent artifact change summaries (`Ok(None)` when unsupported).
+    fn predict_divergence(
+        &self,
+        intent_statement: &str,
+        recent_changes: &[&str],
+    ) -> Result<Option<f32>, SemanticError> {
+        let _ = (intent_statement, recent_changes);
+        Ok(None)
+    }
 }
 
 /// Executes [`SemanticCapability::extract_structured_json`] for any `?Sized` provider
@@ -257,8 +374,12 @@ pub trait ResidentModelBackend: Send + Sync {
         raw_input: &str,
     ) -> Result<serde_json::Value, SemanticError>;
 
-    /// Computes a 384-dim dense embedding vector when resident embeddings are loaded.
-    fn infer_embedding(&self, text: &str) -> Result<[f32; EMBEDDING_DIM], SemanticError>;
+    /// Computes alignment scores in `[0.0, 1.0]` against each reference statement.
+    fn score_alignment(
+        &self,
+        candidate_text: &str,
+        reference_statements: &[&str],
+    ) -> Result<Vec<f32>, SemanticError>;
 }
 
 /// Transport hook used by [`SemanticRuntimeProfile::EphemeralWorker`] to POST JSON payloads.
@@ -293,6 +414,7 @@ pub struct AdaptiveSemanticProvider {
     profile: SemanticRuntimeProfile,
     resident_backend: Option<Arc<dyn ResidentModelBackend>>,
     ephemeral_client: Arc<dyn EphemeralEndpointClient>,
+    sidecar: Arc<LatentProjectionSidecar>,
 }
 
 impl fmt::Debug for AdaptiveSemanticProvider {
@@ -317,6 +439,7 @@ impl AdaptiveSemanticProvider {
             profile: SemanticRuntimeProfile::HeuristicOnly,
             resident_backend: None,
             ephemeral_client: Arc::new(HttpEndpointClient),
+            sidecar: Arc::new(LatentProjectionSidecar::default()),
         }
     }
 
@@ -343,6 +466,7 @@ impl AdaptiveSemanticProvider {
             },
             resident_backend: None,
             ephemeral_client,
+            sidecar: Arc::new(LatentProjectionSidecar::default()),
         })
     }
 
@@ -363,7 +487,13 @@ impl AdaptiveSemanticProvider {
             profile: SemanticRuntimeProfile::ResidentDaemon,
             resident_backend: backend,
             ephemeral_client: Arc::new(HttpEndpointClient),
+            sidecar: Arc::new(LatentProjectionSidecar::default()),
         })
+    }
+
+    /// Returns a reference to the disposable [`LatentProjectionSidecar`].
+    pub fn sidecar(&self) -> &LatentProjectionSidecar {
+        &self.sidecar
     }
 
     /// Reports retained model memory for observability and budget telemetry.
@@ -426,16 +556,28 @@ impl SemanticCapability for AdaptiveSemanticProvider {
         }
     }
 
-    fn embed_text(&self, text: &str) -> Result<[f32; EMBEDDING_DIM], SemanticError> {
+    fn score_alignment(
+        &self,
+        candidate_text: &str,
+        reference_statements: &[&str],
+    ) -> Result<Vec<f32>, SemanticError> {
         match &self.profile {
-            SemanticRuntimeProfile::HeuristicOnly => Ok(deterministic_trigram_embedding(text)),
+            SemanticRuntimeProfile::HeuristicOnly => Ok(self
+                .sidecar
+                .score_alignment(candidate_text, reference_statements)),
             SemanticRuntimeProfile::ResidentDaemon => {
                 if let Some(ref backend) = self.resident_backend {
-                    if let Ok(vec) = backend.infer_embedding(text) {
-                        return Ok(l2_normalize_384(vec));
+                    if let Ok(scores) =
+                        backend.score_alignment(candidate_text, reference_statements)
+                    {
+                        if scores.len() == reference_statements.len() {
+                            return Ok(scores.into_iter().map(|s| s.clamp(0.0, 1.0)).collect());
+                        }
                     }
                 }
-                Ok(deterministic_trigram_embedding(text))
+                Ok(self
+                    .sidecar
+                    .score_alignment(candidate_text, reference_statements))
             }
             SemanticRuntimeProfile::EphemeralWorker {
                 timeout_ms,
@@ -445,20 +587,33 @@ impl SemanticCapability for AdaptiveSemanticProvider {
                 let endpoint_uri = endpoint_uri.as_ref();
                 validate_ephemeral_params(timeout_ms, endpoint_uri)?;
                 let request_body = serde_json::json!({
-                    "mode": "embed",
-                    "input": text
+                    "mode": "score_alignment",
+                    "candidate": candidate_text,
+                    "references": reference_statements
                 });
                 if let Ok(value) =
                     self.ephemeral_client
                         .post_json(endpoint_uri, &request_body, timeout_ms)
                 {
-                    if let Some(arr) = extract_embedding_array(&value) {
-                        return Ok(l2_normalize_384(arr));
+                    if let Some(scores) = extract_score_array(&value, reference_statements.len()) {
+                        return Ok(scores);
                     }
                 }
-                Ok(deterministic_trigram_embedding(text))
+                Ok(self
+                    .sidecar
+                    .score_alignment(candidate_text, reference_statements))
             }
         }
+    }
+
+    fn predict_divergence(
+        &self,
+        intent_statement: &str,
+        recent_changes: &[&str],
+    ) -> Result<Option<f32>, SemanticError> {
+        Ok(self
+            .sidecar
+            .predict_divergence(intent_statement, recent_changes))
     }
 }
 
@@ -541,10 +696,10 @@ impl DeterministicOverrideProvider {
             "TacticalExecution" | "ScriptingAutomation" => "implementation",
             "KnowledgeExploration" | "LiteratureResearch" => "research",
             "RigorousVerification" | "FormalVerification" => "verification",
-            "KineticHighIntensity" => "delivery",
-            "SomaticEndurance" => "maintenance",
+            "IntensiveSprint" => "delivery",
+            "SustainedMaintenance" => "maintenance",
             "SocialAlignment" | "CoordinationTriage" => "coordination",
-            "LeisureAndSanctuary" | "RestorativeSanctuary" => "recovery",
+            "RestorativeBreak" => "recovery",
             "BoundaryOverdrive" | "NocturnalCrunch" => "overdrive",
             _ => "architecture",
         }
@@ -642,20 +797,38 @@ impl SemanticCapability for DeterministicOverrideProvider {
         }
     }
 
-    fn embed_text(&self, text: &str) -> Result<[f32; EMBEDDING_DIM], SemanticError> {
+    fn score_alignment(
+        &self,
+        candidate_text: &str,
+        reference_statements: &[&str],
+    ) -> Result<Vec<f32>, SemanticError> {
         match &self.mode {
-            OverrideProviderMode::Passthrough(inner) => inner.embed_text(text),
-            OverrideProviderMode::ManualOverride(_) => Ok(deterministic_trigram_embedding(text)),
+            OverrideProviderMode::Passthrough(inner) => {
+                inner.score_alignment(candidate_text, reference_statements)
+            }
+            OverrideProviderMode::ManualOverride(_) => Ok(LatentProjectionSidecar::default()
+                .score_alignment(candidate_text, reference_statements)),
+        }
+    }
+
+    fn predict_divergence(
+        &self,
+        intent_statement: &str,
+        recent_changes: &[&str],
+    ) -> Result<Option<f32>, SemanticError> {
+        match &self.mode {
+            OverrideProviderMode::Passthrough(inner) => {
+                inner.predict_divergence(intent_statement, recent_changes)
+            }
+            OverrideProviderMode::ManualOverride(_) => Ok(LatentProjectionSidecar::default()
+                .predict_divergence(intent_statement, recent_changes)),
         }
     }
 }
 
-/// Computes a deterministic L2-normalized 384-dim trigram + token embedding vector.
-///
-/// Used directly in `HeuristicOnly` mode and as zero-failure fallback when an external
-/// endpoint times out. Produces unit vectors so cosine similarity reduces to dot product.
-pub fn deterministic_trigram_embedding(text: &str) -> [f32; EMBEDDING_DIM] {
-    let mut vec = [0.0_f32; EMBEDDING_DIM];
+/// Internal deterministic L2-normalized 384-dim trigram + token projection vector.
+fn deterministic_trigram_projection(text: &str) -> [f32; INTERNAL_PROJECTION_DIM] {
+    let mut vec = [0.0_f32; INTERNAL_PROJECTION_DIM];
     let normalized = text
         .chars()
         .map(|c| {
@@ -677,15 +850,17 @@ pub fn deterministic_trigram_embedding(text: &str) -> [f32; EMBEDDING_DIM] {
         }
     }
 
-    l2_normalize_384(vec)
+    l2_normalize_internal(vec)
 }
 
-/// Cosine similarity in `[-1.0, 1.0]` for pre-normalized or arbitrary 384-dim vectors.
-pub fn cosine_similarity_384(a: &[f32; EMBEDDING_DIM], b: &[f32; EMBEDDING_DIM]) -> f32 {
+fn cosine_similarity_internal(
+    a: &[f32; INTERNAL_PROJECTION_DIM],
+    b: &[f32; INTERNAL_PROJECTION_DIM],
+) -> f32 {
     let mut dot = 0.0_f32;
     let mut norm_a = 0.0_f32;
     let mut norm_b = 0.0_f32;
-    for i in 0..EMBEDDING_DIM {
+    for i in 0..INTERNAL_PROJECTION_DIM {
         dot += a[i] * b[i];
         norm_a += a[i] * a[i];
         norm_b += b[i] * b[i];
@@ -712,9 +887,9 @@ fn validate_ephemeral_params(timeout_ms: u64, endpoint_uri: &str) -> Result<(), 
     Ok(())
 }
 
-fn accumulate_signed_hash(vec: &mut [f32; EMBEDDING_DIM], slice: &[u8], weight: f32) {
+fn accumulate_signed_hash(vec: &mut [f32; INTERNAL_PROJECTION_DIM], slice: &[u8], weight: f32) {
     let h = fnv1a_64(slice);
-    let idx = (h as usize) % EMBEDDING_DIM;
+    let idx = (h as usize) % INTERNAL_PROJECTION_DIM;
     let sign = if ((h >> 63) & 1) == 0 { 1.0 } else { -1.0 };
     vec[idx] += sign * weight;
 }
@@ -728,10 +903,12 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn l2_normalize_384(mut vec: [f32; EMBEDDING_DIM]) -> [f32; EMBEDDING_DIM] {
+fn l2_normalize_internal(
+    mut vec: [f32; INTERNAL_PROJECTION_DIM],
+) -> [f32; INTERNAL_PROJECTION_DIM] {
     let norm_sq: f32 = vec.iter().map(|x| x * x).sum();
     if norm_sq <= 1e-12 {
-        return [0.0; EMBEDDING_DIM];
+        return [0.0; INTERNAL_PROJECTION_DIM];
     }
     let inv = norm_sq.sqrt().recip();
     for x in &mut vec {
@@ -948,22 +1125,14 @@ fn decode_structured_response<T: DeserializeOwned>(
     ))
 }
 
-fn extract_embedding_array(value: &serde_json::Value) -> Option<[f32; EMBEDDING_DIM]> {
-    let items = value
-        .get("embedding")
-        .or_else(|| {
-            value
-                .get("data")
-                .and_then(|d| d.get(0))
-                .and_then(|e| e.get("embedding"))
-        })
-        .and_then(|v| v.as_array())?;
-    if items.len() != EMBEDDING_DIM {
+fn extract_score_array(value: &serde_json::Value, expected_len: usize) -> Option<Vec<f32>> {
+    let items = value.get("scores").and_then(|v| v.as_array())?;
+    if items.len() != expected_len {
         return None;
     }
-    let mut out = [0.0_f32; EMBEDDING_DIM];
-    for (i, item) in items.iter().enumerate() {
-        out[i] = item.as_f64()? as f32;
+    let mut out = Vec::with_capacity(expected_len);
+    for item in items {
+        out.push((item.as_f64()? as f32).clamp(0.0, 1.0));
     }
     Some(out)
 }
@@ -997,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn test_heuristic_only_uses_fallback_and_normalized_embeddings() {
+    fn test_heuristic_only_uses_fallback_and_alignment_sidecar() {
         let provider = AdaptiveSemanticProvider::heuristic_only();
         assert_eq!(
             provider.active_profile(),
@@ -1006,22 +1175,37 @@ mod tests {
         assert_eq!(provider.idle_ram_bytes(), 0);
 
         let extracted: TestClaim = provider
-            .extract_structured("extract", "ran 30 minutes", |_| TestClaim {
-                category: "BodyConditioning".to_string(),
+            .extract_structured("extract", "benchmarked planner 30 minutes", |_| TestClaim {
+                category: "PerformanceEngineering".to_string(),
                 minutes: 30,
             })
             .expect("heuristic fallback succeeds");
         assert_eq!(extracted.minutes, 30);
 
-        let emb_a = provider.embed_text("ran 5km morning cardio track").unwrap();
-        let emb_b = provider.embed_text("morning track cardio run 5km").unwrap();
-        let emb_c = provider
-            .embed_text("refactored quantum ledger cryptography parser")
-            .unwrap();
+        let scores = provider
+            .score_alignment(
+                "benchmarked query planner latency regressions",
+                &[
+                    "query planner latency benchmark regressions",
+                    "refactored tls certificate rotation parser",
+                ],
+            )
+            .expect("alignment scores succeed");
+        assert_eq!(scores.len(), 2);
+        assert!(scores[0] > scores[1]);
+        assert!(scores[0] <= 1.0 && scores[1] >= 0.0);
 
-        let norm_a: f32 = emb_a.iter().map(|x| x * x).sum::<f32>().sqrt();
-        assert!((norm_a - 1.0).abs() < 1e-4);
-        assert!(cosine_similarity_384(&emb_a, &emb_b) > cosine_similarity_384(&emb_a, &emb_c));
+        let div = provider
+            .predict_divergence(
+                "query planner latency benchmark",
+                &["updated css button border radius"],
+            )
+            .expect("predict divergence");
+        assert!(div.unwrap_or(0.0) > 0.5);
+
+        assert!(provider.sidecar().cached_entries() > 0);
+        provider.sidecar().clear();
+        assert_eq!(provider.sidecar().cached_entries(), 0);
     }
 
     #[test]
@@ -1107,8 +1291,13 @@ mod tests {
                 }))
             }
 
-            fn infer_embedding(&self, text: &str) -> Result<[f32; EMBEDDING_DIM], SemanticError> {
-                Ok(deterministic_trigram_embedding(text))
+            fn score_alignment(
+                &self,
+                candidate_text: &str,
+                reference_statements: &[&str],
+            ) -> Result<Vec<f32>, SemanticError> {
+                Ok(LatentProjectionSidecar::default()
+                    .score_alignment(candidate_text, reference_statements))
             }
         }
 
@@ -1142,12 +1331,12 @@ mod tests {
         );
 
         let fallback_res: TestClaim = provider
-            .extract_structured("sys", "ran 15m", |_| TestClaim {
-                category: "BodyConditioning".to_string(),
+            .extract_structured("sys", "benchmarked 15m", |_| TestClaim {
+                category: "PerformanceEngineering".to_string(),
                 minutes: 15,
             })
             .unwrap();
-        assert_eq!(fallback_res.category, "BodyConditioning");
+        assert_eq!(fallback_res.category, "PerformanceEngineering");
         assert_eq!(fallback_res.minutes, 15);
 
         // Toggle at runtime to ManualOverride driving arbitrary schema / BatchExtractionOutput shapes

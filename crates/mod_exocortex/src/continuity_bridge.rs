@@ -3,7 +3,7 @@
 //! Manages asymmetric peer terminal pairing (`PairedTerminalKey`), monotonic
 //! anti-replay custody transitions (`LeaseCustodyState`), wall-clock rate-cap
 //! physics validation, and zero-text [`TelemetrySignal`] synthesis without
-//! touching `Mod-04` SQLite state directly (preserving the Vault Isolation Diode).
+//! mutating external persistence directly (preserving the Read-Only Lease Isolation Diode).
 
 use std::collections::BTreeMap;
 
@@ -15,8 +15,8 @@ use symbiote_core::{
     ContinuityError, ContinuityFrameInput, ContinuityFrameKind, IntentExecutionGraph,
     LeaseCustodyState, MirrorState, PairedTerminalKey, PostureAxis, TelemetrySignal,
     TrajectoryContinuityFrame, VerificationStatus, CONTINUITY_CLOCK_SLACK_SECS,
-    FLAG_BOTTLENECK_ACTIVE, FLAG_BOUNDARY_OVERRIDDEN, FLAG_BROKEN_CONSTRAINT,
-    FLAG_INVARIANT_VERIFIED, FLAG_SANCTUARY_ACTIVE, MAX_CONTINUITY_DURATION_MINS,
+    FLAG_BOTTLENECK_ACTIVE, FLAG_BOUNDARY_OVERRIDDEN, FLAG_BROKEN_CONSTRAINT, FLAG_HALT_ACTIVE,
+    FLAG_INVARIANT_VERIFIED, MAX_CONTINUITY_DURATION_MINS,
 };
 
 use crate::kernel::{ExocortexConfig, ExocortexDirective, ExocortexKernel, SymbioteLeaseView};
@@ -247,7 +247,7 @@ impl SessionContinuityBridge {
                 PostureAxis::Preservation
             },
             strain_score: strain,
-            active_polarity_trial: None,
+            active_strict_focus: None,
         };
         let empty_graph = IntentExecutionGraph::default();
         let mut directive =
@@ -327,9 +327,9 @@ impl SessionContinuityBridge {
         }
         if matches!(
             self.local_mirror_state,
-            MirrorState::Sanctuary | MirrorState::Resting
+            MirrorState::RecoveryHalt | MirrorState::Resting
         ) {
-            flags |= FLAG_SANCTUARY_ACTIVE;
+            flags |= FLAG_HALT_ACTIVE;
         }
 
         let mut frame = TrajectoryContinuityFrame::build_unsigned(ContinuityFrameInput {
@@ -483,38 +483,44 @@ mod tests {
 
     fn verified_sandbox_graph() -> IntentExecutionGraph {
         let mut graph = IntentExecutionGraph::new(50.0);
-        graph.realize(&GraphDelta {
-            upserted_scopes: vec![ProjectScopeNode {
-                scope_id: "scope_work".to_string(),
-                upstream_contract_dependencies: vec![],
-            }],
-            upserted_theses: vec![ThesisNode {
-                thesis_id: "thesis_work".to_string(),
-                scope_id: "scope_work".to_string(),
-                statement: "Fixed-width numeric calibration preserves boundary isolation"
-                    .to_string(),
-                linked_intent_ids: vec!["intent_1".to_string()],
-                linked_artifact_ids: vec!["art_1".to_string()],
-                contradiction_count: 0,
-                crystallization_score: 0.72,
-            }],
-            upserted_artifacts: vec![ArtifactNode {
-                artifact_id: "art_1".to_string(),
-                label: "module.rs".to_string(),
-                role: ArtifactRole::InternalImplementation,
-                scope_id: Some("scope_work".to_string()),
+        crate::commit_graph_delta(
+            &mut graph,
+            "continuity_bridge_test",
+            1_763_051_800,
+            GraphDelta {
+                upserted_scopes: vec![ProjectScopeNode {
+                    scope_id: "scope_work".to_string(),
+                    upstream_contract_dependencies: vec![],
+                }],
+                upserted_theses: vec![ThesisNode {
+                    thesis_id: "thesis_work".to_string(),
+                    scope_id: "scope_work".to_string(),
+                    statement: "Fixed-width numeric calibration preserves boundary isolation"
+                        .to_string(),
+                    linked_intent_ids: vec!["intent_1".to_string()],
+                    linked_artifact_ids: vec!["art_1".to_string()],
+                    contradiction_count: 0,
+                    crystallization_score: 0.72,
+                }],
+                upserted_artifacts: vec![ArtifactNode {
+                    artifact_id: "art_1".to_string(),
+                    label: "module.rs".to_string(),
+                    role: ArtifactRole::InternalImplementation,
+                    scope_id: Some("scope_work".to_string()),
+                    ..Default::default()
+                }],
+                upserted_verifications: vec![VerificationNode {
+                    verification_id: "ver_1".to_string(),
+                    label: "cargo test".to_string(),
+                    linked_artifact_id: "art_1".to_string(),
+                    status: VerificationStatus::Passing,
+                    last_run_at: 1_763_051_800,
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            upserted_verifications: vec![VerificationNode {
-                verification_id: "ver_1".to_string(),
-                label: "cargo test".to_string(),
-                linked_artifact_id: "art_1".to_string(),
-                status: VerificationStatus::Passing,
-                last_run_at: 1_763_051_800,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        )
+        .expect("commit sandbox graph");
         graph.record_session_delta(SessionTrajectoryDelta {
             session_id: "sb_1".to_string(),
             timestamp_utc: 1_763_051_800,
