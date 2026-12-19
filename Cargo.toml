@@ -28,6 +28,15 @@ path = "tests/recursive_hierarchy.rs"
 name = "e2e_work_stories"
 path = "tests/e2e_work_stories.rs"
 
+[[test]]
+name = "work_safe_hygiene"
+path = "tests/work_safe_hygiene.rs"
+
+[[bench]]
+name = "exocortex_bench"
+path = "benches/exocortex_bench.rs"
+harness = false
+
 [dev-dependencies]
 symbiote_core = { workspace = true, features = ["std"] }
 mod_exocortex = { workspace = true }

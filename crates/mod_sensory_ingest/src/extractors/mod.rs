@@ -12,15 +12,13 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use symbiote_core::{
-    AmbiguityConflict, AmbiguityKind, ArtifactNode, BehavioralPolarity, BoundaryEventKind,
-    CanonicalActivityCategory, CrucibleWinCondition, CrucibleWindow, DisciplineTier, DomainId,
-    EnvelopePayload, GraphDelta, IngestEnvelope, IngestError, IntentExecutionGraph,
-    IntentLifecycleState, IntentNode, InvariantStatus, OathDeclaration, OathSource, SemanticTag,
-    SourceTrustTier, TelemetryEventType, TelemetrySignal, VerificationNode, VerificationStatus,
+    AmbiguityConflict, AmbiguityKind, ArtifactNode, BoundaryEventKind, CandidateGraphDelta,
+    CanonicalActivityCategory, CommitAuthority, DisciplineTier, DomainId, EnvelopePayload,
+    GraphDelta, IngestEnvelope, IngestError, IntentExecutionGraph, IntentLifecycleState,
+    IntentNode, InvariantStatus, SemanticTag, SourceTrustTier, TelemetryEventType, TelemetrySignal,
+    VerificationNode, VerificationStatus,
 };
-use symbiote_semantic_provider::{
-    cosine_similarity_384, deterministic_trigram_embedding, JsonSchema, SemanticCapability,
-};
+use symbiote_semantic_provider::{JsonSchema, SemanticCapability};
 use uuid::Uuid;
 
 pub const DEFAULT_PROOF_MAX_AGE_SECS: u64 = 7 * 86_400;
@@ -218,27 +216,10 @@ pub struct ExtractedNoteEntry {
     pub goal_label: Option<String>,
 }
 
-/// Structured high-stakes commitment candidate extracted from a freeform note batch.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct ExtractedOathCandidate {
-    pub milestone_label: String,
-    pub verbatim_excerpt: String,
-    pub target_polarity: BehavioralPolarity,
-    pub duration_hours: u32,
-    #[serde(default)]
-    pub required_blocks: Option<u8>,
-    #[serde(default)]
-    pub min_eta: Option<f32>,
-    #[serde(default)]
-    pub max_overrides: Option<u8>,
-}
-
 /// Schema-constrained batch extraction payload returned via [`SemanticCapability::extract_structured`].
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct BatchExtractionOutput {
     pub entries: Vec<ExtractedNoteEntry>,
-    #[serde(default)]
-    pub extracted_oaths: Vec<ExtractedOathCandidate>,
 }
 
 impl JsonSchema for BatchExtractionOutput {
@@ -278,27 +259,6 @@ impl JsonSchema for BatchExtractionOutput {
                             "goal_label": { "type": ["string", "null"] }
                         }
                     }
-                },
-                "extracted_oaths": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": [
-                            "milestone_label",
-                            "verbatim_excerpt",
-                            "target_polarity",
-                            "duration_hours"
-                        ],
-                        "properties": {
-                            "milestone_label": { "type": "string" },
-                            "verbatim_excerpt": { "type": "string" },
-                            "target_polarity": { "type": "string" },
-                            "duration_hours": { "type": "integer" },
-                            "required_blocks": { "type": ["integer", "null"] },
-                            "min_eta": { "type": ["number", "null"] },
-                            "max_overrides": { "type": ["integer", "null"] }
-                        }
-                    }
                 }
             }
         })
@@ -324,33 +284,34 @@ pub enum ReconciliationOutcome {
         intent: IntentNode,
         graph_delta: GraphDelta,
     },
-    ExplicitOathDeclared {
-        oath: OathDeclaration,
-        crucible: CrucibleWindow,
-        graph_delta: GraphDelta,
-    },
-    CandidateOathPending {
-        conflict: AmbiguityConflict,
-        graph_delta: GraphDelta,
-    },
 }
 
-/// Aggregated batch result ready for downstream `Mod-02` / `Mod-03` application at batch boundaries.
+/// Aggregated batch result ready for downstream application at batch boundaries.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteReconciliationReport {
     pub outcomes: Vec<ReconciliationOutcome>,
     pub emitted_signals: Vec<TelemetrySignal>,
     pub graph_deltas: Vec<GraphDelta>,
     pub ambiguity_conflicts: Vec<AmbiguityConflict>,
-    pub explicit_oaths: Vec<OathDeclaration>,
-    pub spawned_crucibles: Vec<CrucibleWindow>,
 }
 
 const NOTE_EXTRACTION_SYSTEM_CONSTRAINT: &str = "\
-You are a deterministic claim extractor for behavioral logs. \
-Extract discrete completed activities, unchecked/future candidate goals, and vague/ambiguous lines into `entries`, \
-and extract high-stakes commitment statements (e.g., `#oath`, `#crucible`, `I swear`, or release/boundary promises) into `extracted_oaths` matching BatchExtractionOutput JSON. \
+You are a deterministic claim extractor for engineering work logs. \
+Extract discrete completed activities, unchecked/future candidate goals, and vague/ambiguous lines into `entries` matching BatchExtractionOutput JSON. \
 Never assume proof verification unless an explicit artifact/check exists.";
+
+fn commit_ingested_delta(
+    graph: &mut IntentExecutionGraph,
+    proposer_id: &str,
+    now_utc: u64,
+    delta: &GraphDelta,
+) {
+    let candidate = CandidateGraphDelta::new(proposer_id, now_utc, delta.clone())
+        .with_expected_parent(graph.canonical_symbolic_digest());
+    if let Ok(verified) = CommitAuthority::verify(graph, candidate, now_utc) {
+        let _ = graph.commit(verified);
+    }
+}
 
 /// Layer 1B reconciler normalizing mutable Logseq/Markdown notes against today's [`DailyClaimLedger`].
 pub struct NoteBatchReconciler;
@@ -472,7 +433,12 @@ impl NoteBatchReconciler {
                         upserted_intents: vec![intent.clone()],
                         ..Default::default()
                     };
-                    graph.realize(&delta);
+                    commit_ingested_delta(
+                        graph,
+                        "mod_sensory_ingest:note_goal",
+                        envelope.observed_at_utc,
+                        &delta,
+                    );
                     report.graph_deltas.push(delta.clone());
                     report
                         .outcomes
@@ -520,8 +486,8 @@ impl NoteBatchReconciler {
                     }
 
                     let claim_tokens = non_numeric_tokens(norm);
-                    let matched_crucible_intent_id = graph.intents.iter().find_map(|intent| {
-                        if intent.lifecycle_state != IntentLifecycleState::ActiveCrucible {
+                    let matched_strict_intent_id = graph.intents.iter().find_map(|intent| {
+                        if intent.lifecycle_state != IntentLifecycleState::StrictContract {
                             return None;
                         }
                         let intent_lower = intent.label.to_lowercase();
@@ -536,12 +502,11 @@ impl NoteBatchReconciler {
                     });
                     let discipline_tier = entry
                         .category
-                        .discipline_tier(matched_crucible_intent_id.is_some());
+                        .discipline_tier(matched_strict_intent_id.is_some());
 
-                    // Proof-discipline gating:
-                    // - IntrinsicExempt (casual leisure/social): no proof needed; automatic tau = 1.0 & full eta.
-                    // - ModerateCraft: no 0.45 cap on self-reports; keeps original trust_tier so proof can boost 0.85 -> 1.0.
-                    // - HighDisciplineGated (or ActiveCrucible goals): enforce eta <= 0.90 cap -> tau * eta <= 0.45.
+                    // Proof-discipline gating with explicit trust-tier tau scaling:
+                    // - IntrinsicExempt: no proof required; automatic tau = 1.0 & full eta.
+                    // - ModerateCraft / HighDisciplineGated: scale eta by trust_tier.trust_multiplier() (0.50 / 0.80 / 1.00).
                     let (eff_trust, capped_base_eta, initial_inv_status, requires_proof_node) =
                         match discipline_tier {
                             DisciplineTier::IntrinsicExempt => (
@@ -554,20 +519,22 @@ impl NoteBatchReconciler {
                                 },
                                 false,
                             ),
-                            DisciplineTier::ModerateCraft => (
-                                envelope.trust_tier,
-                                entry.base_convergence_eta.clamp(0.0, 1.0),
-                                entry.invariant_status,
-                                true,
-                            ),
+                            DisciplineTier::ModerateCraft => {
+                                let scaled = (entry.base_convergence_eta.clamp(0.0, 1.0)
+                                    * envelope.trust_tier.trust_multiplier())
+                                .clamp(0.0, 1.0);
+                                (envelope.trust_tier, scaled, entry.invariant_status, true)
+                            }
                             DisciplineTier::HighDisciplineGated => {
-                                let eta = match envelope.trust_tier {
+                                let raw_eta = match envelope.trust_tier {
                                     SourceTrustTier::SubjectiveSelfReport => entry
                                         .base_convergence_eta
                                         .clamp(0.0, SUBJECTIVE_NOTE_ETA_CAP),
                                     _ => entry.base_convergence_eta.clamp(0.0, 1.0),
                                 };
-                                (envelope.trust_tier, eta, entry.invariant_status, true)
+                                let scaled = (raw_eta * envelope.trust_tier.trust_multiplier())
+                                    .clamp(0.0, 1.0);
+                                (envelope.trust_tier, scaled, entry.invariant_status, true)
                             }
                         };
 
@@ -603,7 +570,7 @@ impl NoteBatchReconciler {
                         }),
                     };
 
-                    let linked_intent_ids = matched_crucible_intent_id
+                    let linked_intent_ids = matched_strict_intent_id
                         .clone()
                         .into_iter()
                         .collect::<Vec<_>>();
@@ -641,7 +608,12 @@ impl NoteBatchReconciler {
                         verification_status_updates: Vec::new(),
                         ..Default::default()
                     };
-                    graph.realize(&delta);
+                    commit_ingested_delta(
+                        graph,
+                        "mod_sensory_ingest:note_claim",
+                        envelope.observed_at_utc,
+                        &delta,
+                    );
 
                     let record = CommittedClaimRecord {
                         claim_id,
@@ -654,7 +626,7 @@ impl NoteBatchReconciler {
                         trust_tier: eff_trust,
                         committed_at_utc: envelope.observed_at_utc,
                         normalized_source_line: norm.clone(),
-                        linked_intent_id: matched_crucible_intent_id,
+                        linked_intent_id: matched_strict_intent_id,
                         linked_artifact_id: Some(artifact_id),
                     };
                     daily_ledger.record_claim(record.clone());
@@ -670,158 +642,7 @@ impl NoteBatchReconciler {
             }
         }
 
-        reconcile_extracted_oaths(
-            extraction.extracted_oaths,
-            envelope.observed_at_utc,
-            graph,
-            &mut report,
-        );
-
         Ok(report)
-    }
-}
-
-fn reconcile_extracted_oaths(
-    extracted_oaths: Vec<ExtractedOathCandidate>,
-    observed_at_utc: u64,
-    graph: &mut IntentExecutionGraph,
-    report: &mut NoteReconciliationReport,
-) {
-    for cand in extracted_oaths {
-        let excerpt_lower = cand.verbatim_excerpt.to_lowercase();
-        let is_explicit = has_explicit_oath_shorthand(&excerpt_lower);
-        let source = if is_explicit {
-            OathSource::LogExplicit
-        } else {
-            OathSource::LogCandidate
-        };
-        let label = if cand.milestone_label.trim().is_empty() {
-            clean_oath_label(&cand.verbatim_excerpt)
-        } else {
-            cand.milestone_label.trim().to_string()
-        };
-        let slug = slugify(&label);
-        let intent_id = format!("intent:oath:{slug}");
-        let existing_state = graph
-            .intents
-            .iter()
-            .find(|i| i.intent_id == intent_id)
-            .map(|i| i.lifecycle_state);
-
-        if matches!(
-            existing_state,
-            Some(IntentLifecycleState::ActiveCrucible | IntentLifecycleState::Pruned)
-        ) {
-            continue;
-        }
-
-        let (mut candidate_category, mut domain_slot) = classify_text_category(&excerpt_lower);
-        if candidate_category == CanonicalActivityCategory::LeisureAndSanctuary {
-            candidate_category = default_category_for_polarity(cand.target_polarity);
-            domain_slot = cand.target_polarity.default_domain();
-        }
-
-        let oath = OathDeclaration {
-            oath_id: Uuid::new_v4(),
-            milestone_label: label.clone(),
-            verbatim_excerpt: cand.verbatim_excerpt.clone(),
-            target_polarity: cand.target_polarity,
-            duration_hours: cand.duration_hours.clamp(12, 336),
-            win_condition: CrucibleWinCondition::VerifiedBlockQuota {
-                required_blocks: cand.required_blocks.unwrap_or(3).max(1),
-                min_eta: cand.min_eta.unwrap_or(0.60).clamp(0.1, 1.0),
-                max_overrides: cand.max_overrides.unwrap_or(0),
-            },
-            source,
-            declared_at_utc: observed_at_utc,
-        };
-
-        if is_explicit {
-            let intent = IntentNode {
-                intent_id,
-                label,
-                domain_slot,
-                deadline_window_active: true,
-                lifecycle_state: IntentLifecycleState::ActiveCrucible,
-                ..Default::default()
-            };
-            let delta = GraphDelta {
-                upserted_intents: vec![intent],
-                ..Default::default()
-            };
-            graph.realize(&delta);
-            let crucible = CrucibleWindow::from_oath(oath.clone());
-            report.explicit_oaths.push(oath.clone());
-            report.spawned_crucibles.push(crucible.clone());
-            report.graph_deltas.push(delta.clone());
-            report
-                .outcomes
-                .push(ReconciliationOutcome::ExplicitOathDeclared {
-                    oath,
-                    crucible,
-                    graph_delta: delta,
-                });
-        } else {
-            let mention_count = match existing_state {
-                Some(IntentLifecycleState::Candidate { mention_count, .. }) => {
-                    mention_count.saturating_add(1)
-                }
-                _ => 1,
-            };
-            let intent = IntentNode {
-                intent_id,
-                label: label.clone(),
-                domain_slot,
-                deadline_window_active: false,
-                lifecycle_state: IntentLifecycleState::Candidate {
-                    inferred_at_utc: observed_at_utc,
-                    mention_count,
-                },
-                ..Default::default()
-            };
-            let delta = GraphDelta {
-                upserted_intents: vec![intent],
-                ..Default::default()
-            };
-            graph.realize(&delta);
-
-            let conflict = AmbiguityConflict {
-                conflict_id: Uuid::new_v4(),
-                existing_claim_summary: format!(
-                    "Candidate Oath ({}): {}",
-                    oath.target_polarity.as_str(),
-                    label
-                ),
-                incoming_raw_excerpt: oath.verbatim_excerpt.clone(),
-                candidate_category,
-                conflict_kind: AmbiguityKind::CandidateOathConfirmation(oath),
-            };
-            report.ambiguity_conflicts.push(conflict.clone());
-            report.graph_deltas.push(delta.clone());
-            report
-                .outcomes
-                .push(ReconciliationOutcome::CandidateOathPending {
-                    conflict,
-                    graph_delta: delta,
-                });
-        }
-    }
-}
-
-fn default_category_for_polarity(polarity: BehavioralPolarity) -> CanonicalActivityCategory {
-    match polarity {
-        BehavioralPolarity::TemperanceVsRecklessness => {
-            CanonicalActivityCategory::BoundaryOverdrive
-        }
-        BehavioralPolarity::DiscernmentVsThrashing => {
-            CanonicalActivityCategory::RigorousVerification
-        }
-        BehavioralPolarity::ValorVsAvoidance
-        | BehavioralPolarity::IntegrityVsRationalization
-        | BehavioralPolarity::ConstancyVsVolatility => CanonicalActivityCategory::StructuralDesign,
-        BehavioralPolarity::ResilienceVsDespair | BehavioralPolarity::SynergyVsObsession => {
-            CanonicalActivityCategory::LeisureAndSanctuary
-        }
     }
 }
 
@@ -831,10 +652,8 @@ fn find_conflicting_prior_claim<P: SemanticCapability + ?Sized>(
     prior_doc_claims: &[CommittedClaimRecord],
     provider: &P,
 ) -> Option<usize> {
-    let incoming_emb = provider
-        .embed_text(incoming_norm)
-        .unwrap_or_else(|_| deterministic_trigram_embedding(incoming_norm));
     let incoming_tokens = non_numeric_tokens(incoming_norm);
+    let mut candidates: Vec<(usize, &str)> = Vec::new();
 
     for (idx, prior) in prior_doc_claims.iter().enumerate() {
         if prior.category != incoming.category {
@@ -844,11 +663,17 @@ fn find_conflicting_prior_claim<P: SemanticCapability + ?Sized>(
         if !incoming_tokens.is_disjoint(&prior_tokens) {
             return Some(idx);
         }
-        let prior_emb = provider
-            .embed_text(&prior.normalized_source_line)
-            .unwrap_or_else(|_| deterministic_trigram_embedding(&prior.normalized_source_line));
-        if cosine_similarity_384(&incoming_emb, &prior_emb) >= SIMILARITY_OVERLAP_THRESHOLD {
-            return Some(idx);
+        candidates.push((idx, prior.normalized_source_line.as_str()));
+    }
+
+    if !candidates.is_empty() {
+        let refs: Vec<&str> = candidates.iter().map(|(_, s)| *s).collect();
+        if let Ok(scores) = provider.score_alignment(incoming_norm, &refs) {
+            for ((idx, _), score) in candidates.into_iter().zip(scores) {
+                if score >= SIMILARITY_OVERLAP_THRESHOLD {
+                    return Some(idx);
+                }
+            }
         }
     }
     None
@@ -1065,7 +890,12 @@ impl ProofVerifier {
             verification_status_updates,
             ..Default::default()
         };
-        graph.realize(&graph_delta);
+        commit_ingested_delta(
+            graph,
+            "mod_sensory_ingest:proof_verifier",
+            proof_ts,
+            &graph_delta,
+        );
 
         let mut upgraded_claims =
             daily_ledger.upgrade_matching_claim_trust(target_intent_or_artifact_hint, proof_ts);
@@ -1239,15 +1069,11 @@ fn extract_proof_timestamp(
 
 pub(crate) fn heuristic_extract_note_batch(raw_markdown: &str) -> BatchExtractionOutput {
     let mut entries = Vec::new();
-    let mut extracted_oaths = Vec::new();
     for line in raw_markdown.lines() {
         let trimmed = line.trim();
         let lower_trimmed = trimmed.to_lowercase();
         if trimmed.is_empty()
-            || (trimmed.starts_with('#')
-                && !lower_trimmed.contains("#goal")
-                && !lower_trimmed.contains("#oath")
-                && !lower_trimmed.contains("#crucible"))
+            || (trimmed.starts_with('#') && !lower_trimmed.contains("#goal"))
             || trimmed.starts_with("---")
         {
             continue;
@@ -1261,18 +1087,6 @@ pub(crate) fn heuristic_extract_note_batch(raw_markdown: &str) -> BatchExtractio
         }
 
         let lower = cleaned.to_lowercase();
-        if has_explicit_oath_shorthand(&lower) || is_casual_oath_commitment(&lower) {
-            extracted_oaths.push(ExtractedOathCandidate {
-                milestone_label: clean_oath_label(cleaned),
-                verbatim_excerpt: cleaned.to_string(),
-                target_polarity: infer_oath_polarity(&lower),
-                duration_hours: infer_oath_duration_hours(&lower),
-                required_blocks: None,
-                min_eta: None,
-                max_overrides: None,
-            });
-            continue;
-        }
 
         if is_candidate_goal_line(&lower) {
             let (category, domain_id) = classify_text_category(&lower);
@@ -1336,166 +1150,7 @@ pub(crate) fn heuristic_extract_note_batch(raw_markdown: &str) -> BatchExtractio
         });
     }
 
-    BatchExtractionOutput {
-        entries,
-        extracted_oaths,
-    }
-}
-
-fn has_explicit_oath_shorthand(lower: &str) -> bool {
-    lower.contains("#oath")
-        || lower.contains("#crucible")
-        || lower.contains("i swear")
-        || lower.contains("i vow")
-}
-
-fn is_casual_oath_commitment(lower: &str) -> bool {
-    let trimmed = lower.trim_start();
-    if trimmed.starts_with("[x]") {
-        return false;
-    }
-    const CASUAL_OATH_MARKERS: &[&str] = &[
-        "no 2 am",
-        "no 2am",
-        "panic session",
-        "big release",
-        "release friday",
-        "no more ",
-        "no skipping ",
-        "late night crunch",
-        "late-night crunch",
-        "never again",
-        "must ship",
-        "zero overrides",
-        "commit to ",
-        "promise to ",
-        "without avoiding",
-        "no burnout",
-        "before burnout",
-    ];
-    CASUAL_OATH_MARKERS.iter().any(|m| lower.contains(m))
-}
-
-fn infer_oath_polarity(lower: &str) -> BehavioralPolarity {
-    const POLARITY_KEYWORDS: &[(BehavioralPolarity, &[&str])] = &[
-        (
-            BehavioralPolarity::TemperanceVsRecklessness,
-            &[
-                "sleep",
-                "late",
-                "2 am",
-                "2am",
-                "midnight",
-                "burnout",
-                "crunch",
-                "panic",
-                "override",
-                "rest",
-                "all-nighter",
-            ],
-        ),
-        (
-            BehavioralPolarity::DiscernmentVsThrashing,
-            &[
-                "tests",
-                "test ",
-                "verify",
-                "verification",
-                "churn",
-                "thrash",
-                "lint",
-                "invariant",
-                "proof",
-            ],
-        ),
-        (
-            BehavioralPolarity::ValorVsAvoidance,
-            &[
-                "avoid",
-                "ship",
-                "release",
-                "confront",
-                "bottleneck",
-                "deadline",
-                "procrastin",
-            ],
-        ),
-        (
-            BehavioralPolarity::IntegrityVsRationalization,
-            &["promise", "honor", "excuse", "integrity", "commitment"],
-        ),
-        (
-            BehavioralPolarity::ConstancyVsVolatility,
-            &[
-                "abort",
-                "distract",
-                "focus",
-                "switch",
-                "streak",
-                "consistent",
-            ],
-        ),
-        (
-            BehavioralPolarity::ResilienceVsDespair,
-            &["bounce", "recover", "setback", "resilien", "despair"],
-        ),
-        (
-            BehavioralPolarity::SynergyVsObsession,
-            &["balance", "shadow", "neglect", "health", "family", "hobby"],
-        ),
-    ];
-
-    for (polarity, keywords) in POLARITY_KEYWORDS {
-        if keywords.iter().any(|kw| lower.contains(kw)) {
-            return *polarity;
-        }
-    }
-    BehavioralPolarity::ValorVsAvoidance
-}
-
-fn infer_oath_duration_hours(lower: &str) -> u32 {
-    for raw_tok in lower.split_whitespace() {
-        let cleaned = raw_tok.trim_matches(|c: char| !c.is_ascii_alphanumeric());
-        let digits: String = cleaned.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if let Ok(val) = digits.parse::<u32>() {
-            let suffix = &cleaned[digits.len()..];
-            if suffix == "h" || suffix == "hr" || suffix == "hrs" {
-                return val.clamp(12, 336);
-            }
-            if suffix == "d" || suffix == "day" || suffix == "days" {
-                return val.saturating_mul(24).clamp(12, 336);
-            }
-        }
-    }
-    if lower.contains("week") {
-        168
-    } else {
-        72
-    }
-}
-
-fn clean_oath_label(raw: &str) -> String {
-    let mut cleaned = raw.to_string();
-    for tag in [
-        "#oath",
-        "#crucible",
-        "#Oath",
-        "#Crucible",
-        "#OATH",
-        "#CRUCIBLE",
-    ] {
-        cleaned = cleaned.replace(tag, "");
-    }
-    let trimmed = cleaned
-        .trim()
-        .trim_start_matches(':')
-        .trim_start_matches('-')
-        .trim();
-    if trimmed.is_empty() {
-        "Declared Crucible Oath".to_string()
-    } else {
-        trimmed.chars().take(80).collect()
-    }
+    BatchExtractionOutput { entries }
 }
 
 fn is_candidate_goal_line(lower: &str) -> bool {
@@ -1526,20 +1181,20 @@ struct CategoryRule {
 
 const CATEGORY_RULES: &[CategoryRule] = &[
     CategoryRule {
-        keywords: &["ran", "run", "jog", "marathon", "cardio", "swim", "sprint"],
-        category: CanonicalActivityCategory::KineticHighIntensity,
+        keywords: &["sprint", "benchmark", "ship", "release", "deploy", "hotfix"],
+        category: CanonicalActivityCategory::IntensiveSprint,
         domain: DomainId::Delivery,
     },
     CategoryRule {
         keywords: &[
-            "walk", "stroll", "lift", "gym", "workout", "cook", "meal", "chores",
+            "triage", "maintain", "upgrade", "deps", "monitor", "alert", "cleanup",
         ],
-        category: CanonicalActivityCategory::SomaticEndurance,
+        category: CanonicalActivityCategory::SustainedMaintenance,
         domain: DomainId::Maintenance,
     },
     CategoryRule {
-        keywords: &["sleep", "nap", "meditat", "stretch", "rest", "sanctuary"],
-        category: CanonicalActivityCategory::LeisureAndSanctuary,
+        keywords: &["break", "cooldown", "pause", "rest", "recovery", "off-duty"],
+        category: CanonicalActivityCategory::RestorativeBreak,
         domain: DomainId::Recovery,
     },
     CategoryRule {
@@ -1597,7 +1252,7 @@ fn classify_text_category(lower: &str) -> (CanonicalActivityCategory, DomainId) 
         }
     }
     (
-        CanonicalActivityCategory::LeisureAndSanctuary,
+        CanonicalActivityCategory::RestorativeBreak,
         DomainId::Recovery,
     )
 }

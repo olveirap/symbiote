@@ -123,16 +123,22 @@ impl WorkScenarioHarness {
     }
 
     pub fn register_project_scope(&mut self, scope_id: &str, upstream_deps: &[&str]) {
-        self.graph.realize(&GraphDelta {
-            upserted_scopes: vec![ProjectScopeNode {
-                scope_id: scope_id.to_string(),
-                upstream_contract_dependencies: upstream_deps
-                    .iter()
-                    .map(|s| (*s).to_string())
-                    .collect(),
-            }],
-            ..Default::default()
-        });
+        mod_exocortex::commit_graph_delta(
+            &mut self.graph,
+            "test",
+            0,
+            GraphDelta {
+                upserted_scopes: vec![ProjectScopeNode {
+                    scope_id: scope_id.to_string(),
+                    upstream_contract_dependencies: upstream_deps
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect(),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
 
     pub fn declare_intent(
@@ -142,17 +148,26 @@ impl WorkScenarioHarness {
         domain: DomainId,
         lifecycle: IntentLifecycleState,
     ) {
-        self.graph.realize(&GraphDelta {
-            upserted_intents: vec![IntentNode {
-                intent_id: intent_id.to_string(),
-                label: label.to_string(),
-                domain_slot: domain,
-                deadline_window_active: matches!(lifecycle, IntentLifecycleState::ActiveCrucible),
-                lifecycle_state: lifecycle,
+        mod_exocortex::commit_graph_delta(
+            &mut self.graph,
+            "test",
+            0,
+            GraphDelta {
+                upserted_intents: vec![IntentNode {
+                    intent_id: intent_id.to_string(),
+                    label: label.to_string(),
+                    domain_slot: domain,
+                    deadline_window_active: matches!(
+                        lifecycle,
+                        IntentLifecycleState::StrictContract
+                    ),
+                    lifecycle_state: lifecycle,
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        )
+        .unwrap();
     }
 
     pub fn register_artifact(
@@ -163,18 +178,24 @@ impl WorkScenarioHarness {
         scope_id: Option<&str>,
         linked_intents: &[&str],
     ) {
-        self.graph.realize(&GraphDelta {
-            upserted_artifacts: vec![ArtifactNode {
-                artifact_id: artifact_id.to_string(),
-                label: rel_path.replace('\\', "/"),
-                linked_intent_ids: linked_intents.iter().map(|s| (*s).to_string()).collect(),
-                role,
-                scope_id: scope_id.map(ToString::to_string),
-                last_touched_at: self.clock.now_utc,
+        mod_exocortex::commit_graph_delta(
+            &mut self.graph,
+            "test",
+            0,
+            GraphDelta {
+                upserted_artifacts: vec![ArtifactNode {
+                    artifact_id: artifact_id.to_string(),
+                    label: rel_path.replace('\\', "/"),
+                    linked_intent_ids: linked_intents.iter().map(|s| (*s).to_string()).collect(),
+                    role,
+                    scope_id: scope_id.map(ToString::to_string),
+                    last_touched_at: self.clock.now_utc,
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        )
+        .unwrap();
     }
 
     pub fn register_verification(
@@ -183,17 +204,23 @@ impl WorkScenarioHarness {
         label: &str,
         linked_artifact_id: &str,
     ) {
-        self.graph.realize(&GraphDelta {
-            upserted_verifications: vec![VerificationNode {
-                verification_id: verification_id.to_string(),
-                label: label.to_string(),
-                linked_artifact_id: linked_artifact_id.to_string(),
-                status: VerificationStatus::Untested,
-                last_run_at: 0,
+        mod_exocortex::commit_graph_delta(
+            &mut self.graph,
+            "test",
+            0,
+            GraphDelta {
+                upserted_verifications: vec![VerificationNode {
+                    verification_id: verification_id.to_string(),
+                    label: label.to_string(),
+                    linked_artifact_id: linked_artifact_id.to_string(),
+                    status: VerificationStatus::Untested,
+                    last_run_at: 0,
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        )
+        .unwrap();
     }
 
     pub fn declare_invariant(
@@ -205,18 +232,27 @@ impl WorkScenarioHarness {
         linked_artifacts: &[&str],
         initial_theta: f32,
     ) {
-        self.graph.realize(&GraphDelta {
-            upserted_theses: vec![ThesisNode {
-                thesis_id: thesis_id.to_string(),
-                scope_id: scope_id.to_string(),
-                statement: statement.to_string(),
-                linked_intent_ids: linked_intents.iter().map(|s| (*s).to_string()).collect(),
-                linked_artifact_ids: linked_artifacts.iter().map(|s| (*s).to_string()).collect(),
-                contradiction_count: 0,
-                crystallization_score: initial_theta,
-            }],
-            ..Default::default()
-        });
+        mod_exocortex::commit_graph_delta(
+            &mut self.graph,
+            "test",
+            0,
+            GraphDelta {
+                upserted_theses: vec![ThesisNode {
+                    thesis_id: thesis_id.to_string(),
+                    scope_id: scope_id.to_string(),
+                    statement: statement.to_string(),
+                    linked_intent_ids: linked_intents.iter().map(|s| (*s).to_string()).collect(),
+                    linked_artifact_ids: linked_artifacts
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect(),
+                    contradiction_count: 0,
+                    crystallization_score: initial_theta,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
     }
 
     pub fn ingest_spec_or_note(

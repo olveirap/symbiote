@@ -52,8 +52,8 @@ pub const FLAG_INVARIANT_VERIFIED: u16 = 1 << 0;
 /// Flag indicating at least one boundary/schedule override occurred during the lease window.
 pub const FLAG_BOUNDARY_OVERRIDDEN: u16 = 1 << 1;
 
-/// Flag indicating Sanctuary / Restorative pacing mode was active at emission.
-pub const FLAG_SANCTUARY_ACTIVE: u16 = 1 << 2;
+/// Flag indicating RecoveryHalt / Restorative pacing mode was active at emission.
+pub const FLAG_HALT_ACTIVE: u16 = 1 << 2;
 
 /// Flag indicating an active unverified bottleneck remained open at emission.
 pub const FLAG_BOTTLENECK_ACTIVE: u16 = 1 << 3;
@@ -528,7 +528,7 @@ pub fn verify_frame_against_paired_bucket(
         .ok_or(ContinuityError::InvalidSignature)
 }
 
-/// Builds and signs a fixed 96-byte `LeaseCheckout` frame using canonical sanctuary/bottleneck flags.
+/// Builds and signs a fixed 96-byte `LeaseCheckout` frame using canonical halt/bottleneck flags.
 #[allow(clippy::too_many_arguments)]
 pub fn build_signed_checkout_frame(
     signing_key: &SigningKey,
@@ -542,8 +542,11 @@ pub fn build_signed_checkout_frame(
     issued_at_utc: u64,
 ) -> Result<TrajectoryContinuityFrame, ContinuityError> {
     let mut flags = 0u16;
-    if matches!(mirror_state, MirrorState::Sanctuary | MirrorState::Resting) {
-        flags |= FLAG_SANCTUARY_ACTIVE;
+    if matches!(
+        mirror_state,
+        MirrorState::RecoveryHalt | MirrorState::Resting
+    ) {
+        flags |= FLAG_HALT_ACTIVE;
     }
     if churn_signature_code != 0 {
         flags |= FLAG_BOTTLENECK_ACTIVE;

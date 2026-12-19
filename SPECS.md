@@ -11,7 +11,7 @@ Symbiote is a local-first, recursive epistemic governance engine and harness bri
 | `symbiote_core` | Core `IntentExecutionGraph` ($C$), epistemic metrics ($\eta$, $\Theta$), 4-layer `ArenaScope` distillation, churn signatures (`LeafRefinement`, `BlindDrift`, `OscillatingConflict`, `BoundaryShockwave`), Ed25519 telemetry wire codecs. | `#![no_std]` + `alloc` (optional `std`) |
 | `symbiote_semantic_provider` | Normalization and bounded feature projection (`NormalizedSemanticFrame`, `SemanticProvider` trait, `DeterministicOverrideProvider`). Zero network calls. | `std` |
 | `mod_sensory_ingest` | Zero-text source-trust telemetry verifier (`IpcIngestServer`), Ed25519 signature verification, replay/rate-limit checks, extractors, and plugin registry. | `std` |
-| `mod_exocortex` | Layer 6A Governance Kernel (`ExocortexKernel`, `ClearanceGate`, `PacingEnvelope`), Layer 6B arena drivers (`WorkstationArenaDriver`, `CommsCloudArenaDriver`, `EmbodiedHardwareArenaDriver`), binary persistence (`.symbiote/project_graph.bin`), and recursive `FederatedConsensusEngine`. | `std` |
+| `mod_exocortex` | Layer 6A Governance Kernel (`ExocortexKernel`, `ClearanceGate`, `PacingEnvelope`), Layer 6B arena drivers (`WorkstationArenaDriver`, `EnvInterposer`, `PassiveFsWatcher`), binary persistence (`.symbiote/project_graph.bin`), and recursive `FederatedConsensusEngine`. | `std` |
 | `symbioted` | Headless daemon binary providing `init`, `inspect`, `mcp-stdio` (JSON-RPC 2.0), and harness `hook` commands (`session-start`, `pre-invocation`, `pre-tool-use`, `post-tool-use`). | `std` |
 
 ---
@@ -23,9 +23,9 @@ Symbiote is recursive by design across four first-class layers linked by `parent
 | Level | `ArenaScope` | Canonical Disk Location | Tracked Dimensions & Distillation Rules |
 | :--- | :--- | :--- | :--- |
 | **L0** | `Session` | `<repo>/.symbiote/sessions/<id>.bin` | Intents, local file artifacts (`InternalImplementation` & `BoundaryContract`), unit verifications, per-turn churn, convergence $\eta$, theses. Distills complete artifacts & verifications up to `Repository`. |
-| **L1** | `Repository` | `<repo>/.symbiote/project_graph.bin` | Repo intents, component `ProjectScopeNode` dependencies, theses ($\Theta$), shared boundary contracts, leaf artifacts, verifications, `ActiveCrucible` bottlenecks. Strips `InternalImplementation` filenames when distilling up to `Project`. |
-| **L2** | `Project` | `<project>/.symbiote/project_graph.bin` | Multi-repo alignment, shared `BoundaryContract` schemas, rolled-up proxy nodes (`arena:<repo_id>`), project theses ($\Theta$), cross-repo `BoundaryShockwave` warnings. Strips leaf details before rolling up to `WorkEnvironment`. |
-| **L3** | `WorkEnvironment` | `<env>/.symbiote/project_graph.bin` | Cross-project equilibrium (`contract:environment_equilibrium`), macro oscillation (`OscillatingConflict`), environment-level bottleneck slicing, overall $\eta$ & $\Theta$. Never stores raw source filenames from child repositories. |
+| **L1** | `Repository` | `<repo>/.symbiote/project_graph.bin` | Repo intents, component `ProjectScopeNode` dependencies, theses ($\Theta$), shared boundary contracts, leaf artifacts, verifications, `StrictContract` bottlenecks. Strips `InternalImplementation` filenames when distilling up to `Project`. |
+| **L2** | `Project` | `<project>/.symbiote/project_graph.bin` | Multi-repo alignment, shared `BoundaryContract` schemas, rolled-up proxy nodes (`arena:<repo_id>`), project theses ($\Theta$), cross-repo `BoundaryShockwave` warnings. Strips leaf details before rolling up to `MetaFederation`. |
+| **L3** | `MetaFederation` | `<env>/.symbiote/project_graph.bin` | Cross-project equilibrium (`contract:environment_equilibrium`), macro oscillation (`OscillatingConflict`), environment-level bottleneck slicing, overall $\eta$ & $\Theta$. Never stores raw source filenames from child repositories. |
 
 Auto-discovery (`FederatedConsensusEngine::discover_hierarchy`) loads `.symbiote/sessions/*.bin`, the local `.symbiote/project_graph.bin`, and any ancestor `.symbiote/project_graph.bin` along parent directories, then runs bottom-up distillation in level order (`0 -> 1 -> 2 -> 3`).
 
@@ -51,7 +51,7 @@ Auto-discovery (`FederatedConsensusEngine::discover_hierarchy`) loads `.symbiote
 2. `AdvisoryFriction`: High strain or divergent posture; mutations succeed with `AllowedWithFriction` advisory context.
 3. `RequireVerification`: Convergence $\eta < \text{gate}$ or unverified churn exceeded budget; mutating code returns `Denied` while running blocking tests/checks (`ActionKind::ExecuteVerification` / escape hatch) remains allowed.
 4. `RequireTheoryReconciliation`: `OscillatingConflict` or `BoundaryShockwave` active; mutating code is blocked until the thesis is reconciled (`ActionKind::UpdateThesisContract` / `symbiote_reconcile_thesis`).
-5. `ReadOnlySanctuary` / `EmergencyHalt`: Read-only protective locks for critical fault states.
+5. `ReadOnlyHalt` / `EmergencyHalt`: Read-only protective locks for critical fault states.
 
 ---
 
@@ -76,7 +76,7 @@ Auto-discovery (`FederatedConsensusEngine::discover_hierarchy`) loads `.symbiote
 5. `symbiote_get_component_theory` — Returns component theses, $\Theta$, bottlenecks, and downstream drift warnings for a scope.
 6. `symbiote_record_session_delta` — Appends a `SessionTrajectoryDelta` (`boundary_churn`, `leaf_churn`, `verification_outcome`, `session_eta`).
 7. `symbiote_reconcile_thesis` — Resolves an oscillating or boundary conflict by recording the agreed invariant statement and incrementing $\Theta$.
-8. `symbiote_get_federated_alignment` — Returns multi-layer `FederatedAlignmentReport` across mounted Session/Repository/Project/WorkEnvironment arenas.
+8. `symbiote_get_federated_alignment` — Returns multi-layer `FederatedAlignmentReport` across mounted Session/Repository/Project/MetaFederation arenas.
 
 ### Harness Hook Contract (`symbioted hook <event>`)
 
@@ -87,6 +87,6 @@ Auto-discovery (`FederatedConsensusEngine::discover_hierarchy`) loads `.symbiote
 
 ### Cross-Platform File Locks & Multi-Agent Artifact Leases
 
-- Under gated states (`RequireVerification`, `RequireTheoryReconciliation`, `ReadOnlySanctuary`, `EmergencyHalt`), `WorkspaceLockManager` locks non-test implementation files read-only (`0o444` on Unix, `FILE_ATTRIBUTE_READONLY` on Windows) while keeping test files writable, and records locked paths atomically in `.symbiote/active_locks.json`.
+- Under gated states (`RequireVerification`, `RequireTheoryReconciliation`, `ReadOnlyHalt`, `EmergencyHalt`), `WorkspaceLockManager` locks non-test implementation files read-only (`0o444` on Unix, `FILE_ATTRIBUTE_READONLY` on Windows) while keeping test files writable, and records locked paths atomically in `.symbiote/permission_lease.json`.
 - Upon returning to `Unrestricted` / `AdvisoryFriction` or running `symbioted recover-locks` (`recover_or_release_all_locks`), write permissions are cleanly restored.
 - `WorkstationArenaDriver` also supports TTL-bounded `ArtifactLease` locks keyed by virtual UTC timestamps to prevent two concurrent subagents from mutating the same `ArtifactNode`.

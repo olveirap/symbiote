@@ -11,8 +11,8 @@ use symbiote_core::{
 };
 
 use crate::drivers::{
-    CommsCloudArenaDriver, DriverInspectionSummary, EmbodiedHardwareArenaDriver, ExocortexDriver,
-    ExocortexError, McpRequest, McpResponse, RealizeReceipt, WorkstationArenaDriver,
+    DriverInspectionSummary, ExocortexDriver, ExocortexError, McpRequest, McpResponse,
+    RealizeReceipt, WorkstationArenaDriver,
 };
 use crate::federation::{FederatedAlignmentReport, FederatedConsensusEngine};
 use crate::kernel::{
@@ -40,12 +40,10 @@ pub struct ExocortexInspectionReport {
     pub federated_report: Option<FederatedAlignmentReport>,
 }
 
-/// Multiplexes Layer 6A (`ExocortexKernel`) across all Layer 6B Arena Drivers.
+/// Multiplexes Layer 6A (`ExocortexKernel`) across workstation arena governance and federation.
 pub struct ExocortexHost {
     pub kernel: ExocortexKernel,
     pub workstation: WorkstationArenaDriver,
-    pub comms: CommsCloudArenaDriver,
-    pub embodied: EmbodiedHardwareArenaDriver,
     pub federation: FederatedConsensusEngine,
     pub last_directive: Option<ExocortexDirective>,
     pub last_federated_report: Option<FederatedAlignmentReport>,
@@ -65,8 +63,6 @@ impl ExocortexHost {
         Self {
             kernel: ExocortexKernel::new(config),
             workstation,
-            comms: CommsCloudArenaDriver::new(),
-            embodied: EmbodiedHardwareArenaDriver::new(),
             federation: FederatedConsensusEngine::new(),
             last_directive: None,
             last_federated_report: None,
@@ -95,14 +91,7 @@ impl ExocortexHost {
             self.workstation.set_federated_report(None);
             self.last_federated_report = None;
         }
-        let mut receipts = Vec::with_capacity(3);
-        for driver in [
-            &mut self.workstation as &mut dyn ExocortexDriver,
-            &mut self.comms as &mut dyn ExocortexDriver,
-            &mut self.embodied as &mut dyn ExocortexDriver,
-        ] {
-            receipts.push(driver.realize_directive(&directive, graph)?);
-        }
+        let receipts = vec![self.workstation.realize_directive(&directive, graph)?];
         self.last_directive = Some(directive.clone());
         Ok((directive, receipts))
     }
@@ -176,19 +165,13 @@ impl ExocortexHost {
             "workstation_mcp" => self
                 .workstation
                 .on_actor_proposal(proposal, directive, graph),
-            "comms_cloud" => self.comms.on_actor_proposal(proposal, directive, graph),
-            "embodied_rig" => self.embodied.on_actor_proposal(proposal, directive, graph),
             _ => self.kernel.evaluate_proposal(proposal, directive, graph),
         }
     }
 
-    /// Drains all corroborated `IngestEnvelope`s from all Arena Drivers toward `Mod-01`.
+    /// Drains all corroborated `IngestEnvelope`s from the workstation driver toward `Mod-01`.
     pub fn drain_all_envelopes(&mut self, now_utc: u64) -> Vec<IngestEnvelope> {
-        let mut out = Vec::new();
-        out.extend(self.workstation.drain_ingest_envelopes(now_utc));
-        out.extend(self.comms.drain_ingest_envelopes(now_utc));
-        out.extend(self.embodied.drain_ingest_envelopes(now_utc));
-        out
+        self.workstation.drain_ingest_envelopes(now_utc)
     }
 
     /// Drains pending read-only MCP session deltas into Graph $C$ and routes Arena envelopes
@@ -249,11 +232,7 @@ impl ExocortexHost {
             dominant_churn_signature: directive.dominant_churn_signature.clone(),
             active_bottleneck: directive.active_bottleneck.clone(),
             projected_context_markdown: directive.projected_context_markdown.clone(),
-            drivers: vec![
-                self.workstation.inspection_summary(),
-                self.comms.inspection_summary(),
-                self.embodied.inspection_summary(),
-            ],
+            drivers: vec![self.workstation.inspection_summary()],
             federated_report: self.last_federated_report.clone(),
         })
     }

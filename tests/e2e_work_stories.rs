@@ -6,7 +6,7 @@
 //! fn story_xx_descriptive_scenario_name() {
 //!     let mut harness = WorkScenarioHarness::new(20.0);
 //!     harness.register_project_scope("repo_example", &[]);
-//!     harness.declare_intent("intent_x", "Example Goal", DomainId::Implementation, IntentLifecycleState::ActiveCrucible);
+//!     harness.declare_intent("intent_x", "Example Goal", DomainId::Implementation, IntentLifecycleState::StrictContract);
 //!     harness.register_artifact("art_x", "src/example.rs", ArtifactRole::InternalImplementation, Some("repo_example"), &["intent_x"]);
 //!     harness.register_verification("ver_x", "cargo test example", "art_x");
 //!     harness.advance_hours(1); // Advance VirtualClock deterministically (no wall clock / sleep)
@@ -307,7 +307,7 @@ fn story_02_multi_session_trajectory_and_churn_signatures() {
         "i_blind",
         "Uncharted Parser Rewrite",
         DomainId::Implementation,
-        IntentLifecycleState::ActiveCrucible,
+        IntentLifecycleState::StrictContract,
     );
     drift_harness.register_artifact(
         "art_parser",
@@ -345,13 +345,13 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         "intent_low_latency",
         "Optimize Auth Latency",
         DomainId::Architecture,
-        IntentLifecycleState::ActiveCrucible,
+        IntentLifecycleState::StrictContract,
     );
     harness.declare_intent(
         "intent_strict_audit",
         "Strict Audit Trail",
         DomainId::Architecture,
-        IntentLifecycleState::ActiveCrucible,
+        IntentLifecycleState::StrictContract,
     );
     harness.declare_invariant(
         "thesis_auth_gateway",
@@ -431,20 +431,26 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         Some(DomainId::Architecture),
         50.0,
     );
-    proj_a.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "project_a_auth".into(),
-            upstream_contract_dependencies: vec![],
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_shared_schema".into(),
-            label: "shared/schema.proto".into(),
-            role: ArtifactRole::BoundaryContract,
-            scope_id: Some("project_a_auth".into()),
+    mod_exocortex::commit_graph_delta(
+        &mut proj_a,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "project_a_auth".into(),
+                upstream_contract_dependencies: vec![],
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_shared_schema".into(),
+                label: "shared/schema.proto".into(),
+                role: ArtifactRole::BoundaryContract,
+                scope_id: Some("project_a_auth".into()),
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     proj_a.record_session_delta(SessionTrajectoryDelta {
         session_id: "a_break".into(),
         timestamp_utc: harness.clock.now_utc,
@@ -462,20 +468,26 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         Some(DomainId::Implementation),
         50.0,
     );
-    proj_b.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "project_b_portal".into(),
-            upstream_contract_dependencies: vec!["art_shared_schema".into()],
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_b_client".into(),
-            label: "portal/auth_client.ts".into(),
-            role: ArtifactRole::InternalImplementation,
-            scope_id: Some("project_b_portal".into()),
+    mod_exocortex::commit_graph_delta(
+        &mut proj_b,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "project_b_portal".into(),
+                upstream_contract_dependencies: vec!["art_shared_schema".into()],
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_b_client".into(),
+                label: "portal/auth_client.ts".into(),
+                role: ArtifactRole::InternalImplementation,
+                scope_id: Some("project_b_portal".into()),
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     proj_b.record_session_delta(SessionTrajectoryDelta {
         session_id: "b_fail".into(),
         timestamp_utc: harness.clock.now_utc + 10,
@@ -493,20 +505,26 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         Some(DomainId::Implementation),
         50.0,
     );
-    proj_c.realize(&GraphDelta {
-        upserted_scopes: vec![ProjectScopeNode {
-            scope_id: "project_c_worker".into(),
-            upstream_contract_dependencies: vec!["art_shared_schema".into()],
-        }],
-        upserted_artifacts: vec![ArtifactNode {
-            artifact_id: "art_c_client".into(),
-            label: "worker/auth_client.rs".into(),
-            role: ArtifactRole::InternalImplementation,
-            scope_id: Some("project_c_worker".into()),
+    mod_exocortex::commit_graph_delta(
+        &mut proj_c,
+        "test",
+        0,
+        GraphDelta {
+            upserted_scopes: vec![ProjectScopeNode {
+                scope_id: "project_c_worker".into(),
+                upstream_contract_dependencies: vec!["art_shared_schema".into()],
+            }],
+            upserted_artifacts: vec![ArtifactNode {
+                artifact_id: "art_c_client".into(),
+                label: "worker/auth_client.rs".into(),
+                role: ArtifactRole::InternalImplementation,
+                scope_id: Some("project_c_worker".into()),
+                ..Default::default()
+            }],
             ..Default::default()
-        }],
-        ..Default::default()
-    });
+        },
+    )
+    .unwrap();
     proj_c.record_session_delta(SessionTrajectoryDelta {
         session_id: "c_fail".into(),
         timestamp_utc: harness.clock.now_utc + 20,
@@ -559,7 +577,7 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         "intent_auth",
         "Harden Auth Service",
         DomainId::Architecture,
-        IntentLifecycleState::ActiveCrucible,
+        IntentLifecycleState::StrictContract,
     );
     drift_harness.register_artifact(
         "art_auth",
@@ -629,7 +647,7 @@ fn story_04_harness_interposition_file_locks_crash_recovery_and_leases() {
         "intent_engine",
         "Stabilize Core Engine",
         DomainId::Implementation,
-        IntentLifecycleState::ActiveCrucible,
+        IntentLifecycleState::StrictContract,
     );
     harness.register_artifact(
         "art_engine",
@@ -715,14 +733,20 @@ fn story_04_harness_interposition_file_locks_crash_recovery_and_leases() {
         InvariantStatus::UnverifiedChurn,
         harness.clock.now_utc,
     );
-    harness.graph.realize(&GraphDelta {
-        verification_status_updates: vec![(
-            "ver_engine".into(),
-            VerificationStatus::Untested,
-            harness.clock.now_utc,
-        )],
-        ..Default::default()
-    });
+    mod_exocortex::commit_graph_delta(
+        &mut harness.graph,
+        "test",
+        0,
+        GraphDelta {
+            verification_status_updates: vec![(
+                "ver_engine".into(),
+                VerificationStatus::Untested,
+                harness.clock.now_utc,
+            )],
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let relocked = harness.tick(0.20);
     assert!(matches!(
         relocked.clearance_gate,
@@ -735,7 +759,7 @@ fn story_04_harness_interposition_file_locks_crash_recovery_and_leases() {
     assert!(!is_file_readonly(&impl_path).unwrap());
     assert!(!harness
         .workspace_root()
-        .join(".symbiote/active_locks.json")
+        .join(".symbiote/permission_lease.json")
         .exists());
 
     // Clear graph bottleneck so lease testing runs under Unrestricted clearance
