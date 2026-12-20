@@ -764,8 +764,7 @@ impl WorkstationArenaDriver {
                                     g.artifacts.iter_mut().find(|a| a.artifact_id == art_id)
                                 {
                                     art.verified_proof_hashes.insert(sha256);
-                                    art.mean_convergence_eta =
-                                        art.mean_convergence_eta.max(0.90);
+                                    art.mean_convergence_eta = art.mean_convergence_eta.max(0.90);
                                     art.last_touched_at = art.last_touched_at.max(now_utc);
                                     cleared_intents.extend(art.linked_intent_ids.iter().cloned());
                                 }
@@ -2398,7 +2397,8 @@ mod tests {
         );
         let mut kernel = ExocortexKernel::default();
         let mut driver = WorkstationArenaDriver::in_memory();
-        let directive = kernel.compute_directive(1_700_000_000, &graph, graph.mean_convergence_eta(), None);
+        let directive =
+            kernel.compute_directive(1_700_000_000, &graph, graph.mean_convergence_eta(), None);
         assert!((directive.convergence_ema - 1.0).abs() < 1e-4);
         assert!((directive.pacing.velocity_scalar - 1.0).abs() < 1e-4);
 
