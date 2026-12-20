@@ -567,7 +567,9 @@ impl FederatedConsensusEngine {
                             slice,
                         ));
                     }
-                    layer_summaries.push(parent_summary);
+                    if parent_scope != ArenaScope::Project {
+                        layer_summaries.push(parent_summary);
+                    }
 
                     let grand_parent = if parent_scope == ArenaScope::Repository {
                         Some("default_project".to_string())

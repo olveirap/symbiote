@@ -275,3 +275,38 @@ fn discover_hierarchy_loads_sessions_repo_and_ancestor_project_bins() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn single_repository_has_no_duplicate_layer_summaries() {
+    let mut repo_graph = IntentExecutionGraph::with_arena(
+        "repo_solo",
+        ArenaScope::Repository,
+        Some(DomainId::Implementation),
+        25.0,
+    );
+    repo_graph.artifacts.push(ArtifactNode {
+        artifact_id: "art_hooks".into(),
+        label: "hooks/hooks.json".into(),
+        role: ArtifactRole::BoundaryContract,
+        ..Default::default()
+    });
+
+    let mut engine = FederatedConsensusEngine::new();
+    engine.mount_repository("repo_solo", "default_project", repo_graph);
+
+    let report = engine.synchronize_and_evaluate();
+    assert_eq!(report.mounted_arena_count, 1);
+    assert_eq!(report.repository_count, 1);
+    assert_eq!(report.project_count, 1);
+
+    let default_project_entries = report
+        .layer_summaries
+        .iter()
+        .filter(|s| s.arena_id == "default_project")
+        .count();
+    assert_eq!(
+        default_project_entries, 1,
+        "expected unique default_project summary, got {}: {:?}",
+        default_project_entries, report.layer_summaries
+    );
+}
