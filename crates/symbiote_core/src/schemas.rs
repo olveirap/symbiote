@@ -1256,6 +1256,8 @@ impl IntentExecutionGraph {
                 {
                     art.accumulated_churn = 0.0;
                     art.is_proof_satisfied = true;
+                    art.mean_convergence_eta = art.mean_convergence_eta.max(0.90);
+                    art.last_touched_at = art.last_touched_at.max(ts);
                 }
             }
         }
