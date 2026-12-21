@@ -94,6 +94,7 @@ Initialize Symbiote inside your workspace (optional — `symbioted` also initial
 
 ```powershell
 symbioted init --workspace . --scope repository
+symbioted seed --workspace . --source seed_timeline.json
 symbioted inspect --workspace .
 ```
 
