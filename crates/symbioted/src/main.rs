@@ -404,7 +404,12 @@ fn run_init(
     save_project_graph_bin(&graph, &target_path).map_err(|e| e.to_string())?;
 
     let (_, lens_path) = graph_paths(&ws);
-    if scope != ArenaScope::Session || !symbiote_root.join(".symbiote").join("project_graph.bin").exists() {
+    if scope != ArenaScope::Session
+        || !symbiote_root
+            .join(".symbiote")
+            .join("project_graph.bin")
+            .exists()
+    {
         let (_, _, _) = build_host_and_tick(&ws, &graph, now_unix_seconds())?;
     }
 
@@ -1259,14 +1264,30 @@ mod tests {
         assert_eq!(default_arena_id(&wt_dir), "my_repo");
 
         let (graph_path, lens_path) = graph_paths(&wt_dir);
-        assert_eq!(graph_path, main_repo.join(".symbiote").join("project_graph.bin"));
-        assert_eq!(lens_path, main_repo.join(".symbiote").join("active_lens.md"));
+        assert_eq!(
+            graph_path,
+            main_repo.join(".symbiote").join("project_graph.bin")
+        );
+        assert_eq!(
+            lens_path,
+            main_repo.join(".symbiote").join("active_lens.md")
+        );
 
-        let out = run_init(Some(&wt_dir), ArenaScope::Session, Some("my_repo"), Some("sess_wt"), 20.0).unwrap();
+        let out = run_init(
+            Some(&wt_dir),
+            ArenaScope::Session,
+            Some("my_repo"),
+            Some("sess_wt"),
+            20.0,
+        )
+        .unwrap();
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(
             PathBuf::from(parsed["graph_path"].as_str().unwrap()),
-            main_repo.join(".symbiote").join("sessions").join("sess_wt.bin")
+            main_repo
+                .join(".symbiote")
+                .join("sessions")
+                .join("sess_wt.bin")
         );
 
         let _ = fs::remove_dir_all(&root);
