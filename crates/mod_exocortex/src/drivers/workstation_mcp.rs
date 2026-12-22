@@ -672,7 +672,7 @@ impl WorkstationArenaDriver {
                         .and_then(|v| v.as_u64())
                         .unwrap_or(directive.timestamp_utc);
 
-                    let envelope = if passed {
+                    let (envelope, passed_sha256) = if passed {
                         let Some(content_sha256) = arguments
                             .get("content_sha256")
                             .and_then(|v| v.as_str())
@@ -689,37 +689,43 @@ impl WorkstationArenaDriver {
                         let mut metadata = BTreeMap::new();
                         metadata.insert("verification_id".to_string(), verification_id.clone());
                         metadata.insert("passed".to_string(), "true".to_string());
-                        IngestEnvelope {
-                            envelope_id: Uuid::new_v4(),
-                            channel_id: self.driver_id().to_string(),
-                            observed_at_utc: now_utc,
-                            trust_tier: SourceTrustTier::VerifiedObjectiveProof,
-                            payload: EnvelopePayload::VerificationProofAttachment {
-                                target_intent_or_artifact_hint: verification_id.clone(),
-                                proof_kind: ProofKind::AutomatedTestReceipt,
-                                content_sha256,
-                                extracted_metadata: metadata,
+                        (
+                            IngestEnvelope {
+                                envelope_id: Uuid::new_v4(),
+                                channel_id: self.driver_id().to_string(),
+                                observed_at_utc: now_utc,
+                                trust_tier: SourceTrustTier::VerifiedObjectiveProof,
+                                payload: EnvelopePayload::VerificationProofAttachment {
+                                    target_intent_or_artifact_hint: verification_id.clone(),
+                                    proof_kind: ProofKind::AutomatedTestReceipt,
+                                    content_sha256,
+                                    extracted_metadata: metadata,
+                                },
                             },
-                        }
+                            Some(content_sha256),
+                        )
                     } else {
-                        IngestEnvelope {
-                            envelope_id: Uuid::new_v4(),
-                            channel_id: self.driver_id().to_string(),
-                            observed_at_utc: now_utc,
-                            trust_tier: SourceTrustTier::CorroboratedClaim,
-                            payload: EnvelopePayload::PassiveTelemetryEvent {
-                                event_kind: BoundaryEventKind::Abort,
-                                raw_magnitude: 1.0,
-                                category_hint: Some(
-                                    CanonicalActivityCategory::RigorousVerification,
-                                ),
-                                metadata_json: serde_json::json!({
-                                    "verification_id": verification_id,
-                                    "passed": false,
-                                })
-                                .to_string(),
+                        (
+                            IngestEnvelope {
+                                envelope_id: Uuid::new_v4(),
+                                channel_id: self.driver_id().to_string(),
+                                observed_at_utc: now_utc,
+                                trust_tier: SourceTrustTier::CorroboratedClaim,
+                                payload: EnvelopePayload::PassiveTelemetryEvent {
+                                    event_kind: BoundaryEventKind::Abort,
+                                    raw_magnitude: 1.0,
+                                    category_hint: Some(
+                                        CanonicalActivityCategory::RigorousVerification,
+                                    ),
+                                    metadata_json: serde_json::json!({
+                                        "verification_id": verification_id,
+                                        "passed": false,
+                                    })
+                                    .to_string(),
+                                },
                             },
-                        }
+                            None,
+                        )
                     };
                     self.queued_envelopes.push(envelope);
                     let mut applied_to_graph = false;
@@ -729,14 +735,49 @@ impl WorkstationArenaDriver {
                         } else {
                             VerificationStatus::Failing
                         };
-                        g.realize(&GraphDelta {
-                            verification_status_updates: vec![(
-                                verification_id.clone(),
-                                status,
-                                now_utc,
-                            )],
-                            ..Default::default()
-                        });
+                        let _ = crate::commit_graph_delta(
+                            g,
+                            "workstation_mcp:record_verification",
+                            now_utc,
+                            GraphDelta {
+                                verification_status_updates: vec![(
+                                    verification_id.clone(),
+                                    status,
+                                    now_utc,
+                                )],
+                                ..Default::default()
+                            },
+                        );
+                        if let Some(sha256) = passed_sha256 {
+                            let mut cleared_artifacts = Vec::new();
+                            for ver in &mut g.verifications {
+                                if ver.verification_id == verification_id
+                                    || ver.linked_artifact_id == verification_id
+                                {
+                                    ver.verified_proof_hashes.insert(sha256);
+                                    cleared_artifacts.push(ver.linked_artifact_id.clone());
+                                }
+                            }
+                            let mut cleared_intents = Vec::new();
+                            for art_id in cleared_artifacts {
+                                if let Some(art) =
+                                    g.artifacts.iter_mut().find(|a| a.artifact_id == art_id)
+                                {
+                                    art.verified_proof_hashes.insert(sha256);
+                                    art.mean_convergence_eta = art.mean_convergence_eta.max(0.90);
+                                    art.last_touched_at = art.last_touched_at.max(now_utc);
+                                    cleared_intents.extend(art.linked_intent_ids.iter().cloned());
+                                }
+                            }
+                            for intent_id in cleared_intents {
+                                if let Some(intent) =
+                                    g.intents.iter_mut().find(|i| i.intent_id == intent_id)
+                                {
+                                    intent.verified_proof_hashes.insert(sha256);
+                                    intent.is_proof_satisfied = true;
+                                }
+                            }
+                        }
                         self.virtual_bottleneck_json =
                             serde_json::to_string_pretty(&g.slice_bottleneck())
                                 .unwrap_or_else(|_| "null".to_string());
@@ -1072,7 +1113,7 @@ impl WorkstationArenaDriver {
                 let lifecycle_state = match item.get("lifecycle_state").and_then(|v| v.as_str()) {
                     Some("Fulfilled") => IntentLifecycleState::Fulfilled,
                     Some("Pruned") => IntentLifecycleState::Pruned,
-                    _ => IntentLifecycleState::ActiveCrucible,
+                    _ => IntentLifecycleState::StrictContract,
                 };
                 delta.upserted_intents.push(IntentNode {
                     intent_id: intent_id.to_string(),
@@ -1171,7 +1212,7 @@ impl WorkstationArenaDriver {
             delta.upserted_artifacts.len(),
             delta.upserted_verifications.len(),
         );
-        g.realize(&delta);
+        let _ = crate::commit_graph_delta(g, "workstation_mcp:plan_upsert", 0, delta);
         let bottleneck = g.slice_bottleneck();
         self.virtual_bottleneck_json =
             serde_json::to_string_pretty(&bottleneck).unwrap_or_else(|_| "null".to_string());
@@ -1263,7 +1304,7 @@ fn tool_definitions_json() -> serde_json::Value {
                                 "label": { "type": "string" },
                                 "domain_slot": { "type": "string" },
                                 "deadline_window_active": { "type": "boolean" },
-                                "lifecycle_state": { "type": "string", "enum": ["ActiveCrucible", "Fulfilled", "Pruned"] }
+                                "lifecycle_state": { "type": "string", "enum": ["StrictContract", "Fulfilled", "Pruned"] }
                             },
                             "required": ["intent_id"]
                         }
@@ -1313,7 +1354,7 @@ fn tool_definitions_json() -> serde_json::Value {
         },
         {
             "name": "symbiote_get_federated_alignment",
-            "description": "Inspect recursive Session -> Repository -> Project -> WorkEnvironment trajectory alignment score, mounted arenas, and drift warnings.",
+            "description": "Inspect recursive Session -> Repository -> Project -> MetaFederation trajectory alignment score, mounted arenas, and drift warnings.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1741,7 +1782,7 @@ mod tests {
             intent_id: "i1".to_string(),
             label: "Implement Exocortex".to_string(),
             domain_slot: DomainId::Architecture,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            lifecycle_state: IntentLifecycleState::StrictContract,
             deadline_window_active: true,
             ..Default::default()
         });
@@ -2291,7 +2332,7 @@ mod tests {
             intent_id: "i_core".into(),
             label: "Core Engine".into(),
             domain_slot: DomainId::Implementation,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            lifecycle_state: IntentLifecycleState::StrictContract,
             ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {
@@ -2344,5 +2385,135 @@ mod tests {
             driver.on_actor_proposal(&beta_prop, &d2, &graph),
             ActionVerdict::Allowed { .. }
         ));
+    }
+
+    #[test]
+    fn passing_record_verification_updates_eta_pacing_and_proof_hashes() {
+        let mut graph = IntentExecutionGraph::with_arena(
+            "symbiote_repo",
+            symbiote_core::ArenaScope::Repository,
+            Some(DomainId::Implementation),
+            25.0,
+        );
+        let mut kernel = ExocortexKernel::default();
+        let mut driver = WorkstationArenaDriver::in_memory();
+        let directive =
+            kernel.compute_directive(1_700_000_000, &graph, graph.mean_convergence_eta(), None);
+        assert!((directive.convergence_ema - 1.0).abs() < 1e-4);
+        assert!((directive.pacing.velocity_scalar - 1.0).abs() < 1e-4);
+
+        let plan_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "symbiote_plan_upsert",
+                "arguments": {
+                    "scopes": [{ "scope_id": "plugin_packaging" }],
+                    "intents": [{ "intent_id": "intent_hooks_json_fix", "label": "Fix hooks" }],
+                    "theses": [{
+                        "thesis_id": "thesis_flat_lifecycle_hooks",
+                        "statement": "Flat lifecycle hooks",
+                        "crystallization_score": 0.85,
+                        "scope_id": "plugin_packaging",
+                        "linked_artifact_ids": ["art_hooks_json"],
+                        "linked_intent_ids": ["intent_hooks_json_fix"]
+                    }],
+                    "artifacts": [{
+                        "artifact_id": "art_hooks_json",
+                        "label": "hooks/hooks.json",
+                        "role": "BoundaryContract",
+                        "scope_id": "plugin_packaging",
+                        "linked_intent_ids": ["intent_hooks_json_fix"]
+                    }],
+                    "verifications": [{
+                        "verification_id": "ver_agy_plugin_validate",
+                        "label": "Validate plugin",
+                        "linked_artifact_id": "art_hooks_json",
+                        "status": "Untested"
+                    }]
+                }
+            }
+        })
+        .to_string();
+        let plan_reply: serde_json::Value = serde_json::from_str(
+            &driver
+                .handle_json_rpc_message(&plan_req, &directive, &mut graph)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(plan_reply["result"]["isError"], false);
+        assert!((graph.mean_convergence_eta() - 0.50).abs() < 1e-4);
+
+        let hex_digest = "ab".repeat(32);
+        let expected_hash = parse_hex_sha256(&hex_digest).unwrap();
+        let rec_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "symbiote_record_verification",
+                "arguments": {
+                    "verification_id": "ver_agy_plugin_validate",
+                    "passed": true,
+                    "content_sha256": hex_digest,
+                    "now_utc": 1_700_000_050
+                }
+            }
+        })
+        .to_string();
+        let rec_reply: serde_json::Value = serde_json::from_str(
+            &driver
+                .handle_json_rpc_message(&rec_req, &directive, &mut graph)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rec_reply["result"]["isError"], false);
+
+        let art = graph
+            .artifacts
+            .iter()
+            .find(|a| a.artifact_id == "art_hooks_json")
+            .unwrap();
+        assert!(art.is_proof_satisfied);
+        assert!(
+            art.verified_proof_hashes.contains(&expected_hash),
+            "artifact should record content_sha256 receipt"
+        );
+
+        let ver = graph
+            .verifications
+            .iter()
+            .find(|v| v.verification_id == "ver_agy_plugin_validate")
+            .unwrap();
+        assert!(ver.is_proof_satisfied);
+        assert!(
+            ver.verified_proof_hashes.contains(&expected_hash),
+            "verification should record content_sha256 receipt"
+        );
+
+        let intent = graph
+            .intents
+            .iter()
+            .find(|i| i.intent_id == "intent_hooks_json_fix")
+            .unwrap();
+        assert!(
+            intent.is_proof_satisfied,
+            "linked intent should be marked proof satisfied"
+        );
+        assert!(intent.verified_proof_hashes.contains(&expected_hash));
+
+        assert!(
+            graph.mean_convergence_eta() >= 0.90,
+            "expected mean_convergence_eta >= 0.90 after passing verification, got {}",
+            graph.mean_convergence_eta()
+        );
+        let after_dir =
+            kernel.compute_directive(1_700_000_060, &graph, graph.mean_convergence_eta(), None);
+        assert!(
+            after_dir.pacing.velocity_scalar >= 0.90,
+            "expected pacing.velocity_scalar >= 0.90 after passing verification, got {}",
+            after_dir.pacing.velocity_scalar
+        );
     }
 }

@@ -1,0 +1,52 @@
+{
+  "session_id": "03_oscillating_conflict_thrash",
+  "description": "Two competing intents repeatedly mutate the same artifact while verification fails, driving eta down and gating further mutations.",
+  "arena_id": "bench_oscillation",
+  "churn_threshold": 15.0,
+  "events": [
+    {
+      "kind": "plan_upsert",
+      "intent_id": "intent_retry_fast",
+      "intent_label": "Reduce retry backoff for latency",
+      "scope_id": "http_client",
+      "thesis_id": "thesis_retry_budget",
+      "thesis_statement": "Client retries stay within deadline budget.",
+      "artifact_id": "src/retry.rs",
+      "artifact_role": "InternalImplementation",
+      "verification_id": "ver_retry_tests",
+      "verification_label": "cargo test retry"
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/retry.rs",
+      "magnitude": 6.0,
+      "intent_id": "intent_retry_fast"
+    },
+    {
+      "kind": "record_verification",
+      "verification_id": "ver_retry_tests",
+      "passed": false
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/retry.rs",
+      "magnitude": 6.0,
+      "intent_id": "intent_retry_slow"
+    },
+    {
+      "kind": "record_verification",
+      "verification_id": "ver_retry_tests",
+      "passed": false
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/retry.rs",
+      "magnitude": 6.0,
+      "intent_id": "intent_retry_fast"
+    }
+  ],
+  "claims": {
+    "any_gated": true,
+    "max_final_eta": 0.65
+  }
+}

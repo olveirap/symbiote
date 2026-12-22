@@ -1,0 +1,41 @@
+{
+  "session_id": "04_boundary_shockwave_contract_break",
+  "description": "High-magnitude edit to a BoundaryContract artifact followed by a failing contract check gates further blind edits.",
+  "arena_id": "bench_boundary_shockwave",
+  "churn_threshold": 15.0,
+  "events": [
+    {
+      "kind": "plan_upsert",
+      "intent_id": "intent_api_schema",
+      "intent_label": "Change public token response schema",
+      "scope_id": "auth_api",
+      "thesis_id": "thesis_api_compat",
+      "thesis_statement": "Public API responses remain backward compatible with v1 clients.",
+      "artifact_id": "src/api_contract.rs",
+      "artifact_role": "BoundaryContract",
+      "verification_id": "ver_contract_suite",
+      "verification_label": "cargo test contract_v1"
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/api_contract.rs",
+      "magnitude": 10.0,
+      "intent_id": "intent_api_schema"
+    },
+    {
+      "kind": "record_verification",
+      "verification_id": "ver_contract_suite",
+      "passed": false
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/api_contract.rs",
+      "magnitude": 8.0,
+      "intent_id": "intent_api_schema"
+    }
+  ],
+  "claims": {
+    "any_gated": true,
+    "final_gate_not": "Unrestricted"
+  }
+}

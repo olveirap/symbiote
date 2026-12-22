@@ -5,8 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 use symbiote_core::{
-    BehavioralPolarity, BottleneckSlice, ChurnSignature, IntentExecutionGraph,
-    IntentLifecycleState, MirrorState, PostureAxis, SourceTrustTier,
+    BottleneckSlice, ChurnSignature, IntentExecutionGraph, IntentLifecycleState, MirrorState,
+    PostureAxis, SourceTrustTier,
 };
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ pub struct SymbioteLeaseView {
     pub mirror_state: MirrorState,
     pub dominant_posture: PostureAxis,
     pub strain_score: f32,
-    pub active_polarity_trial: Option<BehavioralPolarity>,
+    pub active_strict_focus: Option<String>,
 }
 
 impl SymbioteLeaseView {
@@ -45,7 +45,7 @@ pub enum OperatingMode {
 pub enum HaltReason {
     BrokenConstraint,
     HardwareSafetyFault,
-    VaultLeaseTampered,
+    LeaseTampered,
 }
 
 /// Pre-execution operational permission state emitted by Layer 6A.
@@ -55,7 +55,7 @@ pub enum ClearanceGate {
     AdvisoryFriction,
     RequireVerification { bottleneck: BottleneckSlice },
     RequireTheoryReconciliation { conflict: ChurnSignature },
-    ReadOnlySanctuary,
+    ReadOnlyHalt,
     EmergencyHalt { reason: HaltReason },
 }
 
@@ -232,12 +232,12 @@ impl ExocortexKernel {
             } else if let Some(view) = valid_view.filter(|v| {
                 matches!(
                     v.mirror_state,
-                    MirrorState::Sanctuary | MirrorState::Resting
+                    MirrorState::RecoveryHalt | MirrorState::Resting
                 ) || v.strain_score >= self.config.critical_strain_threshold
             }) {
                 let _ = view;
                 (
-                    ClearanceGate::ReadOnlySanctuary,
+                    ClearanceGate::ReadOnlyHalt,
                     0.0,
                     SourceTrustTier::VerifiedObjectiveProof,
                 )
@@ -335,7 +335,7 @@ fn compute_intent_drift_warning(
     let active_intents: Vec<(&str, &str)> = graph
         .intents
         .iter()
-        .filter(|i| i.lifecycle_state == IntentLifecycleState::ActiveCrucible)
+        .filter(|i| i.lifecycle_state == IntentLifecycleState::StrictContract)
         .map(|i| (i.intent_id.as_str(), i.label.as_str()))
         .collect();
     if active_intents.is_empty() {
@@ -549,12 +549,12 @@ pub fn evaluate_proposal_with_directive(
                 },
             }
         }
-        ClearanceGate::ReadOnlySanctuary => ActionVerdict::Denied {
-            reason: "ReadOnlySanctuary active: mutating actions, dispatches, and actuation are paused."
+        ClearanceGate::ReadOnlyHalt => ActionVerdict::Denied {
+            reason: "ReadOnlyHalt active: mutating actions, dispatches, and actuation are paused."
                 .to_string(),
             required_verification: None,
             socratic_challenge:
-                "The Symbiote is in Sanctuary/Resting recovery. Preserve boundaries until the window reopens."
+                "The Symbiote is in RecoveryHalt/Resting recovery. Preserve boundaries until the window reopens."
                     .to_string(),
         },
         ClearanceGate::EmergencyHalt { .. } => unreachable!("handled above"),
@@ -649,7 +649,7 @@ fn render_projected_markdown(
         .filter(|i| {
             matches!(
                 i.lifecycle_state,
-                IntentLifecycleState::ActiveCrucible | IntentLifecycleState::Candidate { .. }
+                IntentLifecycleState::StrictContract | IntentLifecycleState::Candidate { .. }
             )
         })
         .map(|i| i.label.as_str())
@@ -667,8 +667,8 @@ fn render_projected_markdown(
             "- **Mirror State**: `{:?}` | **Posture**: `{:?}` | **Strain**: `{:.2}`\n",
             view.mirror_state, view.dominant_posture, view.strain_score
         ));
-        if let Some(polarity) = view.active_polarity_trial {
-            out.push_str(&format!("- **Active Polarity Trial**: `{polarity:?}`\n"));
+        if let Some(ref focus) = view.active_strict_focus {
+            out.push_str(&format!("- **Active Strict Focus**: `{focus}`\n"));
         }
     }
 
@@ -681,7 +681,7 @@ fn gate_label(gate: &ClearanceGate) -> &'static str {
         ClearanceGate::AdvisoryFriction => "AdvisoryFriction",
         ClearanceGate::RequireVerification { .. } => "RequireVerification",
         ClearanceGate::RequireTheoryReconciliation { .. } => "RequireTheoryReconciliation",
-        ClearanceGate::ReadOnlySanctuary => "ReadOnlySanctuary",
+        ClearanceGate::ReadOnlyHalt => "ReadOnlyHalt",
         ClearanceGate::EmergencyHalt { .. } => "EmergencyHalt",
     }
 }
@@ -706,7 +706,7 @@ mod tests {
             intent_id: "intent_auth".to_string(),
             label: "Harden auth module".to_string(),
             domain_slot: DomainId::Architecture,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            lifecycle_state: IntentLifecycleState::StrictContract,
             deadline_window_active: true,
             ..Default::default()
         });
@@ -783,16 +783,16 @@ mod tests {
         let view = SymbioteLeaseView {
             lease_timestamp_utc: 1_000,
             ttl_seconds: 60,
-            mirror_state: MirrorState::Sanctuary,
+            mirror_state: MirrorState::RecoveryHalt,
             dominant_posture: PostureAxis::Preservation,
             strain_score: 0.95,
-            active_polarity_trial: Some(BehavioralPolarity::TemperanceVsRecklessness),
+            active_strict_focus: Some("verification_rigor".to_string()),
         };
 
         let mut k1 = ExocortexKernel::default();
         let d_active = k1.compute_directive(1_050, &graph, 0.80, Some(&view));
         assert_eq!(d_active.operating_mode, OperatingMode::SymbioticPaired);
-        assert_eq!(d_active.clearance_gate, ClearanceGate::ReadOnlySanctuary);
+        assert_eq!(d_active.clearance_gate, ClearanceGate::ReadOnlyHalt);
         assert_eq!(d_active.pacing.velocity_scalar, 0.0);
 
         // Expired at t = 1_061 -> falls back to StandaloneGraphOnly
@@ -816,7 +816,7 @@ mod tests {
             mirror_state: MirrorState::Working,
             dominant_posture: PostureAxis::Override,
             strain_score: 0.78,
-            active_polarity_trial: None,
+            active_strict_focus: None,
         };
 
         let mut kernel = ExocortexKernel::default();
@@ -845,10 +845,10 @@ mod tests {
         let future_view = SymbioteLeaseView {
             lease_timestamp_utc: 100_000,
             ttl_seconds: 60,
-            mirror_state: MirrorState::Sanctuary,
+            mirror_state: MirrorState::RecoveryHalt,
             dominant_posture: PostureAxis::Preservation,
             strain_score: 0.95,
-            active_polarity_trial: None,
+            active_strict_focus: None,
         };
         assert!(!future_view.is_valid_at(1_000));
 
@@ -862,14 +862,14 @@ mod tests {
     fn emergency_halt_blocks_even_verification_until_cleared() {
         let graph = sample_bottleneck_graph();
         let mut kernel = ExocortexKernel::default();
-        kernel.trigger_emergency_halt(HaltReason::VaultLeaseTampered);
-        assert_eq!(kernel.active_halt(), Some(HaltReason::VaultLeaseTampered));
+        kernel.trigger_emergency_halt(HaltReason::LeaseTampered);
+        assert_eq!(kernel.active_halt(), Some(HaltReason::LeaseTampered));
 
         let halted_dir = kernel.compute_directive(1_000, &graph, 0.90, None);
         assert_eq!(
             halted_dir.clearance_gate,
             ClearanceGate::EmergencyHalt {
-                reason: HaltReason::VaultLeaseTampered
+                reason: HaltReason::LeaseTampered
             }
         );
         assert_eq!(halted_dir.pacing.velocity_scalar, 0.0);
@@ -988,17 +988,27 @@ mod tests {
     #[test]
     fn intent_drift_and_churn_budget_check_pauses_tangential_agent() {
         let mut graph = IntentExecutionGraph::new(50.0);
-        graph.realize(&symbiote_core::GraphDelta {
-            upserted_intents: vec![symbiote_core::IntentNode {
-                intent_id: "auth_fix".into(),
-                label: "Fix Auth Expiry".into(),
-                domain_slot: symbiote_core::DomainId::Architecture,
-                deadline_window_active: false,
-                lifecycle_state: symbiote_core::IntentLifecycleState::ActiveCrucible,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
+        let v = symbiote_core::CommitAuthority::verify(
+            &graph,
+            symbiote_core::CandidateGraphDelta::new(
+                "kernel_test",
+                100,
+                symbiote_core::GraphDelta {
+                    upserted_intents: vec![symbiote_core::IntentNode {
+                        intent_id: "auth_fix".into(),
+                        label: "Fix Auth Expiry".into(),
+                        domain_slot: symbiote_core::DomainId::Architecture,
+                        deadline_window_active: false,
+                        lifecycle_state: symbiote_core::IntentLifecycleState::StrictContract,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ),
+            100,
+        )
+        .unwrap();
+        graph.commit(v).unwrap();
         let mut kernel = ExocortexKernel::default();
         let dir = kernel.compute_directive(1_700_000_000, &graph, 0.85, None);
         assert_eq!(dir.clearance_gate, ClearanceGate::Unrestricted);
@@ -1067,21 +1077,21 @@ mod tests {
         }
 
         // 4. Hard-stop gates keep their original challenge without prepending intent drift.
-        let sanctuary_view = SymbioteLeaseView {
+        let recovery_halt_view = SymbioteLeaseView {
             lease_timestamp_utc: 1_700_000_000,
             ttl_seconds: 60,
-            mirror_state: MirrorState::Sanctuary,
+            mirror_state: MirrorState::RecoveryHalt,
             dominant_posture: PostureAxis::Preservation,
             strain_score: 0.9,
-            active_polarity_trial: None,
+            active_strict_focus: None,
         };
-        let sanctuary_dir =
-            kernel.compute_directive(1_700_000_010, &graph, 0.85, Some(&sanctuary_view));
+        let recovery_halt_dir =
+            kernel.compute_directive(1_700_000_010, &graph, 0.85, Some(&recovery_halt_view));
         assert_eq!(
-            sanctuary_dir.clearance_gate,
-            ClearanceGate::ReadOnlySanctuary
+            recovery_halt_dir.clearance_gate,
+            ClearanceGate::ReadOnlyHalt
         );
-        match kernel.evaluate_proposal(&massive_tangential, &sanctuary_dir, &graph) {
+        match kernel.evaluate_proposal(&massive_tangential, &recovery_halt_dir, &graph) {
             ActionVerdict::Denied {
                 socratic_challenge, ..
             } => {
@@ -1090,7 +1100,7 @@ mod tests {
                     "hard stop gates must preserve their original challenge: {socratic_challenge}"
                 );
             }
-            other => panic!("expected ReadOnlySanctuary denial, got {other:?}"),
+            other => panic!("expected ReadOnlyHalt denial, got {other:?}"),
         }
     }
 }

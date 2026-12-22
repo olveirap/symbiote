@@ -35,8 +35,8 @@ Memory footprint can be queried with `AdaptiveSemanticProvider::idle_ram_bytes`.
 - **Endpoint Client Abstraction**: `EphemeralEndpointClient` trait and `HttpEndpointClient` implementation.
 - **Deterministic Offline Embeddings**:
   - `EMBEDDING_DIM = 384`
-  - `deterministic_trigram_embedding(&str) -> [f32; 384]`
-  - `cosine_similarity_384(...)`
+  - `LatentProjectionSidecar::score_alignment(&str) -> [f32; 384]`
+  - `SemanticCapability::score_alignment(...)`
 - **Deterministic Override Testing**:
   - `DeterministicOverrideProvider` with `OverrideProviderMode` and `ManualExtractionOverride` for deterministic manual/live debugging without mutating production callers.
 
@@ -44,7 +44,7 @@ Memory footprint can be queried with `AdaptiveSemanticProvider::idle_ram_bytes`.
 
 1. **Zero Workspace Coupling**: Does not depend on any sibling workspace crate (`symbiote_core` or `mod_*`), keeping semantic inference pluggable and independently testable.
 2. **Bounded Fallback Footprint**: `CONSTRAINED_IDLE_RAM_CAP_BYTES` is capped at `30 * 1024 * 1024` bytes (30 MiB) for constrained heuristic operation.
-3. **Deterministic Embeddings**: `deterministic_trigram_embedding` produces reproducible 384-dimensional vectors without external model weights.
+3. **Deterministic Embeddings**: `LatentProjectionSidecar::score_alignment` produces reproducible 384-dimensional vectors without external model weights.
 
 ---
 

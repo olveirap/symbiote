@@ -1,13 +1,16 @@
+mod feedback;
+
 use mod_exocortex::{
-    load_project_graph_bin, save_project_graph_bin, ActionKind, ActionVerdict, ActorActionProposal,
-    ClearanceGate, ExocortexConfig, ExocortexDirective, ExocortexDriver, ExocortexHost,
-    FederatedAlignmentReport, WorkstationArenaDriver,
+    commit_graph_delta, execute_shim, install_path_shims, load_project_graph_bin,
+    save_project_graph_bin, ActionKind, ActionVerdict, ActorActionProposal, ClearanceGate,
+    EnvInterposer, ExocortexConfig, ExocortexDirective, ExocortexDriver, ExocortexHost,
+    FederatedAlignmentReport, PassiveFsWatcher, WorkstationArenaDriver,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use symbiote_core::{
     uuid::Uuid, ArenaScope, ArtifactNode, ArtifactRole, DomainId, GraphDelta, IntentExecutionGraph,
     IntentLifecycleState, IntentNode, InvariantStatus, ProjectScopeNode, SessionTrajectoryDelta,
@@ -42,6 +45,25 @@ enum Command {
     Seed {
         workspace: Option<PathBuf>,
         source: PathBuf,
+    },
+    InstallShims {
+        workspace: Option<PathBuf>,
+        shim_dir: Option<PathBuf>,
+        commands: Vec<String>,
+    },
+    Shim {
+        command: String,
+        workspace: Option<PathBuf>,
+        shim_dir: Option<PathBuf>,
+        args: Vec<String>,
+    },
+    Watch {
+        workspace: Option<PathBuf>,
+        duration_ms: Option<u64>,
+    },
+    Feedback {
+        workspace: Option<PathBuf>,
+        options: feedback::FeedbackOptions,
     },
 }
 
@@ -86,6 +108,10 @@ fn help_text() -> String {
         "  symbioted hook <session-start|pre-invocation|pre-tool-use|post-tool-use> [--workspace <path>]\n",
         "  symbioted recover-locks [--workspace <path>]\n",
         "  symbioted seed [--workspace <path>] --source <seed_timeline.json>\n",
+        "  symbioted install-shims [--workspace <path>] [--shim-dir <path>] [--commands <csv>]\n",
+        "  symbioted shim <command> [--workspace <path>] [--shim-dir <path>] -- [args...]\n",
+        "  symbioted watch [--workspace <path>] [--duration-ms <ms>]\n",
+        "  symbioted feedback [--workspace <path>] [--title <text>] [--summary <text>] [--error <text>] [--repo <owner/name>] [--dry-run] [--yes]\n",
         "  symbioted --version | --help\n"
     )
     .to_string()
@@ -115,10 +141,203 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
             workspace: parse_workspace_flag(&args[1..])?,
         }),
         "seed" => parse_seed_args(&args[1..]),
+        "install-shims" => parse_install_shims_args(&args[1..]),
+        "shim" => parse_shim_args(&args[1..]),
+        "watch" => parse_watch_args(&args[1..]),
+        "feedback" => parse_feedback_args(&args[1..]),
         other => Err(format!(
             "Unknown subcommand '{other}'. Run 'symbioted --help'."
         )),
     }
+}
+
+fn parse_feedback_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut title = None;
+    let mut summary = None;
+    let mut error = None;
+    let mut repo = feedback::DEFAULT_FEEDBACK_REPO.to_string();
+    let mut dry_run = false;
+    let mut yes = false;
+    let mut i = 0;
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--title" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--title'".to_string())?;
+                title = Some(val.clone());
+                i += 2;
+            }
+            "--summary" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--summary'".to_string())?;
+                summary = Some(val.clone());
+                i += 2;
+            }
+            "--error" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--error'".to_string())?;
+                error = Some(val.clone());
+                i += 2;
+            }
+            "--repo" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected owner/name after '--repo'".to_string())?;
+                repo = val.clone();
+                i += 2;
+            }
+            "--dry-run" => {
+                dry_run = true;
+                i += 1;
+            }
+            "--yes" | "-y" => {
+                yes = true;
+                i += 1;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for feedback")),
+        }
+    }
+
+    Ok(Command::Feedback {
+        workspace,
+        options: feedback::FeedbackOptions {
+            title,
+            summary,
+            error,
+            repo,
+            dry_run,
+            yes,
+        },
+    })
+}
+
+fn parse_install_shims_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut shim_dir = None;
+    let mut commands = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--shim-dir" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected path after '--shim-dir'".to_string())?;
+                shim_dir = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--commands" => {
+                let val = args.get(i + 1).ok_or_else(|| {
+                    "Expected comma-separated commands after '--commands'".to_string()
+                })?;
+                commands = val
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                i += 2;
+            }
+            other => return Err(format!("Unexpected argument '{other}'")),
+        }
+    }
+    Ok(Command::InstallShims {
+        workspace,
+        shim_dir,
+        commands,
+    })
+}
+
+fn parse_shim_args(args: &[String]) -> Result<Command, String> {
+    if args.is_empty() {
+        return Err("Missing command name after 'shim'".to_string());
+    }
+    let command = args[0].clone();
+    let mut workspace = None;
+    let mut shim_dir = None;
+    let mut forwarded = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--" => {
+                forwarded.extend(args[i + 1..].iter().cloned());
+                break;
+            }
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--shim-dir" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected path after '--shim-dir'".to_string())?;
+                shim_dir = Some(PathBuf::from(val));
+                i += 2;
+            }
+            other => {
+                forwarded.push(other.to_string());
+                i += 1;
+            }
+        }
+    }
+    Ok(Command::Shim {
+        command,
+        workspace,
+        shim_dir,
+        args: forwarded,
+    })
+}
+
+fn parse_watch_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut duration_ms = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--duration-ms" => {
+                let val = args.get(i + 1).ok_or_else(|| {
+                    "Expected integer milliseconds after '--duration-ms'".to_string()
+                })?;
+                duration_ms = Some(
+                    val.parse::<u64>()
+                        .map_err(|_| format!("Invalid --duration-ms value '{val}'"))?,
+                );
+                i += 2;
+            }
+            other => return Err(format!("Unexpected argument '{other}'")),
+        }
+    }
+    Ok(Command::Watch {
+        workspace,
+        duration_ms,
+    })
 }
 
 fn parse_workspace_flag(args: &[String]) -> Result<Option<PathBuf>, String> {
@@ -252,7 +471,8 @@ fn parse_seed_args(args: &[String]) -> Result<Command, String> {
         }
     }
 
-    let source = source.ok_or_else(|| "Missing required '--source <path>' for 'seed'".to_string())?;
+    let source =
+        source.ok_or_else(|| "Missing required '--source <path>' for 'seed'".to_string())?;
     Ok(Command::Seed { workspace, source })
 }
 
@@ -266,9 +486,77 @@ fn resolve_workspace_root(explicit: Option<&Path>, payload_cwd: Option<&str>) ->
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// Resolves a Git worktree back to its parent repository root so all worktrees share a single
+/// `.symbiote/` directory (and discover the parent repository's L2 `Project` ancestor).
+fn resolve_symbiote_root(workspace: &Path) -> PathBuf {
+    let dot_git = workspace.join(".git");
+    if !dot_git.is_file() {
+        return workspace.to_path_buf();
+    }
+    let Ok(contents) = std::fs::read_to_string(&dot_git) else {
+        return workspace.to_path_buf();
+    };
+    let Some(raw_gitdir) = contents
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return workspace.to_path_buf();
+    };
+
+    let gitdir_path = PathBuf::from(raw_gitdir);
+    let resolved_gitdir = if gitdir_path.is_absolute() {
+        gitdir_path
+    } else {
+        workspace.join(gitdir_path)
+    };
+
+    // Standard Git worktree layout: <main_repo>/.git/worktrees/<name>
+    // Also honor an explicit <gitdir>/commondir file when present.
+    let commondir_file = resolved_gitdir.join("commondir");
+    if commondir_file.is_file() {
+        if let Ok(raw_common) = std::fs::read_to_string(&commondir_file) {
+            let trimmed = raw_common.trim();
+            if !trimmed.is_empty() {
+                let common_path = PathBuf::from(trimmed);
+                let common_dir = if common_path.is_absolute() {
+                    common_path
+                } else {
+                    resolved_gitdir.join(common_path)
+                };
+                let normalized = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
+                if normalized.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                    if let Some(repo_root) = normalized.parent() {
+                        if repo_root.is_dir() {
+                            return repo_root.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(worktrees_dir) = resolved_gitdir.parent() {
+        if worktrees_dir.file_name().and_then(|n| n.to_str()) == Some("worktrees") {
+            if let Some(git_dir) = worktrees_dir.parent() {
+                if git_dir.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                    if let Some(repo_root) = git_dir.parent() {
+                        if repo_root.is_dir() {
+                            return repo_root.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    workspace.to_path_buf()
+}
+
 fn default_arena_id(workspace: &Path) -> String {
-    workspace
-        .file_name()
+    let root = resolve_symbiote_root(workspace);
+    root.file_name()
         .and_then(|n| n.to_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -277,7 +565,7 @@ fn default_arena_id(workspace: &Path) -> String {
 }
 
 fn graph_paths(workspace: &Path) -> (PathBuf, PathBuf) {
-    let symbiote_dir = workspace.join(".symbiote");
+    let symbiote_dir = resolve_symbiote_root(workspace).join(".symbiote");
     (
         symbiote_dir.join("project_graph.bin"),
         symbiote_dir.join("active_lens.md"),
@@ -304,14 +592,14 @@ fn build_host_and_tick(
     graph: &IntentExecutionGraph,
     now_utc: u64,
 ) -> Result<(ExocortexHost, ExocortexDirective, FederatedAlignmentReport), String> {
-    let (graph_path, lens_path) = graph_paths(workspace);
-    let driver = WorkstationArenaDriver::with_project_graph_path(Some(lens_path), graph_path);
+    let driver = WorkstationArenaDriver::with_workspace_root(workspace.to_path_buf());
     let mut config = ExocortexConfig::default();
     if graph.churn_threshold > 0.0 {
         config.default_churn_budget = graph.churn_threshold;
     }
     let mut host = ExocortexHost::new(config, driver);
-    let _ = host.federation.discover_hierarchy(workspace);
+    let symbiote_root = resolve_symbiote_root(workspace);
+    let _ = host.federation.discover_hierarchy(&symbiote_root);
     let report = host.federation.synchronize_and_evaluate();
     let (directive, _) = host
         .tick_and_realize(now_utc, graph, graph.mean_convergence_eta(), None)
@@ -333,12 +621,14 @@ fn run_init(
         .map(ToString::to_string)
         .unwrap_or_else(|| default_arena_id(&ws));
 
+    let symbiote_root = resolve_symbiote_root(&ws);
     let target_path = if scope == ArenaScope::Session {
-        ws.join(".symbiote")
+        symbiote_root
+            .join(".symbiote")
             .join("sessions")
             .join(format!("{resolved_id}.bin"))
     } else {
-        ws.join(".symbiote").join("project_graph.bin")
+        symbiote_root.join(".symbiote").join("project_graph.bin")
     };
 
     let mut graph = if target_path.is_file() {
@@ -369,7 +659,12 @@ fn run_init(
     save_project_graph_bin(&graph, &target_path).map_err(|e| e.to_string())?;
 
     let (_, lens_path) = graph_paths(&ws);
-    if scope != ArenaScope::Session || !ws.join(".symbiote").join("project_graph.bin").exists() {
+    if scope != ArenaScope::Session
+        || !symbiote_root
+            .join(".symbiote")
+            .join("project_graph.bin")
+            .exists()
+    {
         let (_, _, _) = build_host_and_tick(&ws, &graph, now_unix_seconds())?;
     }
 
@@ -502,7 +797,10 @@ fn run_seed(workspace: Option<&Path>, source: &Path) -> Result<String, String> {
             if let Some(existing) = graph.intents.iter_mut().find(|n| n.intent_id == intent_id) {
                 existing.label = title.to_string();
                 existing.domain_slot = domain_from_scope_hint(scope_hint);
-                if matches!(existing.lifecycle_state, IntentLifecycleState::Candidate { .. }) {
+                if matches!(
+                    existing.lifecycle_state,
+                    IntentLifecycleState::Candidate { .. }
+                ) {
                     existing.lifecycle_state = IntentLifecycleState::Candidate {
                         inferred_at_utc: inferred_at,
                         mention_count,
@@ -621,7 +919,7 @@ fn clearance_gate_label(gate: &ClearanceGate) -> &'static str {
         ClearanceGate::AdvisoryFriction => "AdvisoryFriction",
         ClearanceGate::RequireVerification { .. } => "RequireVerification",
         ClearanceGate::RequireTheoryReconciliation { .. } => "RequireTheoryReconciliation",
-        ClearanceGate::ReadOnlySanctuary => "ReadOnlySanctuary",
+        ClearanceGate::ReadOnlyHalt => "ReadOnlyHalt",
         ClearanceGate::EmergencyHalt { .. } => "EmergencyHalt",
     }
 }
@@ -885,7 +1183,7 @@ fn apply_post_tool_observation(
     let active_intent_id = graph
         .intents
         .iter()
-        .find(|i| i.lifecycle_state == IntentLifecycleState::ActiveCrucible)
+        .find(|i| i.lifecycle_state == IntentLifecycleState::StrictContract)
         .map(|i| i.intent_id.clone())
         .unwrap_or_default();
 
@@ -901,17 +1199,22 @@ fn apply_post_tool_observation(
                     } else {
                         vec![active_intent_id.clone()]
                     };
-                    graph.realize(&GraphDelta {
-                        upserted_artifacts: vec![ArtifactNode {
-                            artifact_id: id.clone(),
-                            label: norm,
-                            linked_intent_ids,
-                            role: ArtifactRole::InternalImplementation,
-                            scope_id: Some(graph.resolved_arena_id()),
+                    let _ = commit_graph_delta(
+                        graph,
+                        "symbioted:hook_post_tool_use",
+                        now_utc,
+                        GraphDelta {
+                            upserted_artifacts: vec![ArtifactNode {
+                                artifact_id: id.clone(),
+                                label: norm,
+                                linked_intent_ids,
+                                role: ArtifactRole::InternalImplementation,
+                                scope_id: Some(graph.resolved_arena_id()),
+                                ..Default::default()
+                            }],
                             ..Default::default()
-                        }],
-                        ..Default::default()
-                    });
+                        },
+                    );
                     matched = Some(id);
                 }
             }
@@ -1173,6 +1476,83 @@ fn run_cli(args: &[String]) -> Result<i32, String> {
             println!("{out}");
             Ok(0)
         }
+        Command::InstallShims {
+            workspace,
+            shim_dir,
+            commands,
+        } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            let dir = shim_dir.unwrap_or_else(|| ws.join(".symbiote").join("shims"));
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let defaults: Vec<&str> = mod_exocortex::interposer::DEFAULT_SHIM_COMMANDS.to_vec();
+            let owned_refs: Vec<&str> = commands.iter().map(String::as_str).collect();
+            let selected = if owned_refs.is_empty() {
+                defaults
+            } else {
+                owned_refs
+            };
+            let installed =
+                install_path_shims(&dir, &exe, &ws, &selected).map_err(|e| e.to_string())?;
+            let paths: Vec<String> = installed.iter().map(|p| p.display().to_string()).collect();
+            let out = serde_json::to_string_pretty(&json!({
+                "status": "installed",
+                "shim_dir": dir.display().to_string(),
+                "shims": paths,
+            }))
+            .map_err(|e| e.to_string())?;
+            println!("{out}");
+            Ok(0)
+        }
+        Command::Shim {
+            command,
+            workspace,
+            shim_dir,
+            args,
+        } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            let res = execute_shim(&ws, &command, &args, shim_dir.as_deref())
+                .map_err(|e| e.to_string())?;
+            Ok(res.exit_code)
+        }
+        Command::Watch {
+            workspace,
+            duration_ms,
+        } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            let mut graph = load_or_create_workspace_graph(&ws);
+            let mut interposer = EnvInterposer::new(ws.clone(), ExocortexConfig::default());
+            let _ = interposer
+                .synchronize(&graph, now_unix_seconds())
+                .map_err(|e| e.to_string())?;
+            let watcher = interposer.start_watcher().map_err(|e| e.to_string())?;
+            let deadline = duration_ms.map(|ms| Instant::now() + Duration::from_millis(ms));
+            eprintln!("symbioted watch active on {}", ws.display());
+            let _ = io::stderr().flush();
+            loop {
+                if let Some(end) = deadline {
+                    if Instant::now() >= end {
+                        break;
+                    }
+                }
+                let modified = watcher.drain_modified_source_paths(Duration::from_millis(100));
+                if !modified.is_empty() {
+                    let ts = now_unix_seconds();
+                    if PassiveFsWatcher::record_churn_for_paths(&mut graph, &modified, 10.0, ts)
+                        .unwrap_or(false)
+                    {
+                        let (gpath, _) = graph_paths(&ws);
+                        let _ = save_project_graph_bin(&graph, &gpath);
+                        let _ = interposer.synchronize(&graph, ts);
+                    }
+                }
+            }
+            let _ = mod_exocortex::recover_or_release_all_locks(&ws);
+            Ok(0)
+        }
+        Command::Feedback { workspace, options } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            feedback::run_feedback_interactive(&ws, &options)
+        }
     }
 }
 
@@ -1301,32 +1681,38 @@ mod tests {
             Some(DomainId::Implementation),
             15.0,
         );
-        graph.realize(&GraphDelta {
-            upserted_intents: vec![IntentNode {
-                intent_id: "i_core".into(),
-                label: "Stabilize parser".into(),
-                domain_slot: DomainId::Implementation,
-                lifecycle_state: IntentLifecycleState::ActiveCrucible,
-                deadline_window_active: true,
+        mod_exocortex::commit_graph_delta(
+            &mut graph,
+            "test",
+            0,
+            GraphDelta {
+                upserted_intents: vec![IntentNode {
+                    intent_id: "i_core".into(),
+                    label: "Stabilize parser".into(),
+                    domain_slot: DomainId::Implementation,
+                    lifecycle_state: IntentLifecycleState::StrictContract,
+                    deadline_window_active: true,
+                    ..Default::default()
+                }],
+                upserted_artifacts: vec![ArtifactNode {
+                    artifact_id: "art_parser".into(),
+                    label: "src/parser.rs".into(),
+                    linked_intent_ids: vec!["i_core".into()],
+                    accumulated_churn: 0.0,
+                    mean_convergence_eta: 0.85,
+                    ..Default::default()
+                }],
+                upserted_verifications: vec![VerificationNode {
+                    verification_id: "ver_parser".into(),
+                    label: "cargo test parser".into(),
+                    linked_artifact_id: "art_parser".into(),
+                    status: VerificationStatus::Untested,
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            upserted_artifacts: vec![ArtifactNode {
-                artifact_id: "art_parser".into(),
-                label: "src/parser.rs".into(),
-                linked_intent_ids: vec!["i_core".into()],
-                accumulated_churn: 0.0,
-                mean_convergence_eta: 0.85,
-                ..Default::default()
-            }],
-            upserted_verifications: vec![VerificationNode {
-                verification_id: "ver_parser".into(),
-                label: "cargo test parser".into(),
-                linked_artifact_id: "art_parser".into(),
-                status: VerificationStatus::Untested,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        )
+        .unwrap();
         save_project_graph_bin(&graph, &ws.join(".symbiote").join("project_graph.bin")).unwrap();
 
         let ws_str = ws.display().to_string();
@@ -1482,7 +1868,11 @@ mod tests {
                 }
             ]
         });
-        fs::write(&seed_path, serde_json::to_string_pretty(&seed_json).unwrap()).unwrap();
+        fs::write(
+            &seed_path,
+            serde_json::to_string_pretty(&seed_json).unwrap(),
+        )
+        .unwrap();
 
         let parsed = parse_args(&[
             "seed".to_string(),
@@ -1501,7 +1891,8 @@ mod tests {
         assert_eq!(first["events_replayed"], 2);
         assert_eq!(first["events_retained"], 2);
 
-        let graph = load_project_graph_bin(&ws.join(".symbiote").join("project_graph.bin")).unwrap();
+        let graph =
+            load_project_graph_bin(&ws.join(".symbiote").join("project_graph.bin")).unwrap();
         assert_eq!(graph.arena_scope, ArenaScope::Project);
         assert_eq!(graph.scopes.len(), 1);
         assert_eq!(graph.intents.len(), 1);
@@ -1520,12 +1911,61 @@ mod tests {
         assert!((graph.trajectory_history[0].session_eta - 0.50).abs() < 1e-5);
 
         // Re-running is idempotent: no duplicate scopes, intents, or deltas.
-        let second: Value = serde_json::from_str(&run_seed(Some(&ws), &seed_path).unwrap()).unwrap();
+        let second: Value =
+            serde_json::from_str(&run_seed(Some(&ws), &seed_path).unwrap()).unwrap();
         assert_eq!(second["scopes_upserted"], 0);
         assert_eq!(second["intents_upserted"], 0);
         assert_eq!(second["events_replayed"], 0);
         assert_eq!(second["events_retained"], 2);
 
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn worktree_resolves_shared_symbiote_dir_and_parent_repo_arena_id() {
+        let root = temp_ws("worktree_shared");
+        let main_repo = root.join("my_repo");
+        let git_wt_admin = main_repo.join(".git").join("worktrees").join("feat_branch");
+        let wt_dir = root.join("my_repo.worktrees").join("feat_branch");
+        fs::create_dir_all(&git_wt_admin).unwrap();
+        fs::create_dir_all(&wt_dir).unwrap();
+        fs::write(
+            wt_dir.join(".git"),
+            format!("gitdir: {}\n", git_wt_admin.display()),
+        )
+        .unwrap();
+
+        let resolved = resolve_symbiote_root(&wt_dir);
+        assert_eq!(resolved, main_repo);
+        assert_eq!(default_arena_id(&wt_dir), "my_repo");
+
+        let (graph_path, lens_path) = graph_paths(&wt_dir);
+        assert_eq!(
+            graph_path,
+            main_repo.join(".symbiote").join("project_graph.bin")
+        );
+        assert_eq!(
+            lens_path,
+            main_repo.join(".symbiote").join("active_lens.md")
+        );
+
+        let out = run_init(
+            Some(&wt_dir),
+            ArenaScope::Session,
+            Some("my_repo"),
+            Some("sess_wt"),
+            20.0,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            PathBuf::from(parsed["graph_path"].as_str().unwrap()),
+            main_repo
+                .join(".symbiote")
+                .join("sessions")
+                .join("sess_wt.bin")
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

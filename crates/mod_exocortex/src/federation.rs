@@ -1,7 +1,7 @@
 //! Recursive 4-Layer Arena Federation & Portable `.symbiote/project_graph.bin` Persistence.
 //!
 //! Coordinates recursive `IntentExecutionGraph` consensus across all four layers:
-//! `Session (L0) -> Repository (L1) -> Project (L2) -> WorkEnvironment (L3)`.
+//! `Session (L0) -> Repository (L1) -> Project (L2) -> MetaFederation (L3)`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -159,7 +159,7 @@ struct MountedArena {
     binary_path: Option<PathBuf>,
 }
 
-/// Recursive 4-layer consensus orchestrator rolling up `Session (L0) -> Repository (L1) -> Project (L2) -> WorkEnvironment (L3)`.
+/// Recursive 4-layer consensus orchestrator rolling up `Session (L0) -> Repository (L1) -> Project (L2) -> MetaFederation (L3)`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct FederatedConsensusEngine {
     arenas: BTreeMap<String, MountedArena>,
@@ -175,14 +175,14 @@ impl Default for FederatedConsensusEngine {
 }
 
 impl FederatedConsensusEngine {
-    /// Creates an empty [`FederatedConsensusEngine`] with a Level-3 `WorkEnvironment` root graph.
+    /// Creates an empty [`FederatedConsensusEngine`] with a Level-3 `MetaFederation` root graph.
     pub fn new() -> Self {
         Self {
             arenas: BTreeMap::new(),
             synthesized_parents: BTreeMap::new(),
             work_environment: IntentExecutionGraph::with_arena(
                 "work_environment",
-                ArenaScope::WorkEnvironment,
+                ArenaScope::MetaFederation,
                 None,
                 50.0,
             ),
@@ -306,7 +306,7 @@ impl FederatedConsensusEngine {
             .and_then(|m| m.binary_path.as_deref())
     }
 
-    /// Returns the Level-3 `WorkEnvironment` root graph maintained by the engine.
+    /// Returns the Level-3 `MetaFederation` root graph maintained by the engine.
     pub fn work_environment_graph(&self) -> &IntentExecutionGraph {
         &self.work_environment
     }
@@ -413,7 +413,7 @@ impl FederatedConsensusEngine {
             }
         }
 
-        // Walk ancestors looking for parent Project / WorkEnvironment graphs
+        // Walk ancestors looking for parent Project / MetaFederation graphs
         let mut cursor = workspace_root.parent();
         while let Some(dir) = cursor {
             let parent_bin = dir.join(".symbiote").join("project_graph.bin");
@@ -445,7 +445,7 @@ impl FederatedConsensusEngine {
             let env_bin = dir.join(".symbiote").join("environment_graph.bin");
             if env_bin.is_file() {
                 if let Ok(mut graph) = load_project_graph_bin(&env_bin) {
-                    graph.arena_scope = ArenaScope::WorkEnvironment;
+                    graph.arena_scope = ArenaScope::MetaFederation;
                     self.work_environment = graph;
                     break;
                 }
@@ -456,7 +456,7 @@ impl FederatedConsensusEngine {
         Ok(mounted)
     }
 
-    /// Recursively distills and rolls up all mounted arenas bottom-up (`Session -> Repository -> Project -> WorkEnvironment`),
+    /// Recursively distills and rolls up all mounted arenas bottom-up (`Session -> Repository -> Project -> MetaFederation`),
     /// detecting bottlenecks and cross-boundary drift at every tier.
     pub fn synchronize_and_evaluate(&mut self) -> FederatedAlignmentReport {
         if self.arenas.is_empty() {
@@ -473,7 +473,7 @@ impl FederatedConsensusEngine {
         let mut layer_summaries: Vec<ArenaTrajectorySummary> = Vec::new();
         let mut drift_warnings: Vec<CrossProjectDriftWarning> = Vec::new();
 
-        // Roll up Session (0) -> Repository (1) -> Project (2) -> WorkEnvironment (3)
+        // Roll up Session (0) -> Repository (1) -> Project (2) -> MetaFederation (3)
         for level_scope in [
             ArenaScope::Session,
             ArenaScope::Repository,
@@ -514,10 +514,10 @@ impl FederatedConsensusEngine {
 
                 let summaries: Vec<ArenaTrajectorySummary> = child_ids
                     .iter()
-                    .map(|cid| working[cid].graph.distill_summary())
+                    .map(|cid| working[cid].graph.distill_summary(parent_scope))
                     .collect();
 
-                if parent_scope == ArenaScope::WorkEnvironment {
+                if parent_scope == ArenaScope::MetaFederation {
                     for summary in &summaries {
                         let hash = working[&summary.arena_id].graph.compute_state_hash();
                         if self.last_ingested_project_hashes.get(&summary.arena_id) != Some(&hash) {
@@ -557,7 +557,11 @@ impl FederatedConsensusEngine {
                     for summary in &summaries {
                         parent_graph.ingest_summary(summary);
                     }
-                    let parent_summary = parent_graph.distill_summary();
+                    let parent_summary = parent_graph.distill_summary(
+                        parent_scope
+                            .parent_scope()
+                            .unwrap_or(ArenaScope::MetaFederation),
+                    );
                     if let Some(ref slice) = parent_summary.active_bottleneck {
                         let member_refs: Vec<&MountedArena> =
                             child_ids.iter().map(|cid| &working[cid]).collect();
@@ -567,7 +571,9 @@ impl FederatedConsensusEngine {
                             slice,
                         ));
                     }
-                    layer_summaries.push(parent_summary);
+                    if parent_scope != ArenaScope::Project {
+                        layer_summaries.push(parent_summary);
+                    }
 
                     let grand_parent = if parent_scope == ArenaScope::Repository {
                         Some("default_project".to_string())
@@ -725,12 +731,12 @@ impl FederatedConsensusEngine {
         }
     }
 
-    /// Rolls up all mounted arenas into an external `WorkEnvironment` graph, preserving zero leaf bloat.
+    /// Rolls up all mounted arenas into an external `MetaFederation` graph, preserving zero leaf bloat.
     pub fn rollup_into_environment_graph(
         &mut self,
         target_env_graph: &mut IntentExecutionGraph,
     ) -> FederatedAlignmentReport {
-        target_env_graph.arena_scope = ArenaScope::WorkEnvironment;
+        target_env_graph.arena_scope = ArenaScope::MetaFederation;
         if target_env_graph.arena_id.trim().is_empty() {
             target_env_graph.arena_id = "work_environment".to_string();
         }
@@ -880,23 +886,29 @@ mod tests {
             25.0,
         )
         .with_parent("project_core");
-        graph.realize(&GraphDelta {
-            upserted_intents: vec![IntentNode {
-                intent_id: "i1".to_string(),
-                label: "Ship bin format".to_string(),
-                domain_slot: DomainId::Architecture,
-                deadline_window_active: true,
-                lifecycle_state: IntentLifecycleState::ActiveCrucible,
+        crate::commit_graph_delta(
+            &mut graph,
+            "fed_test",
+            100,
+            GraphDelta {
+                upserted_intents: vec![IntentNode {
+                    intent_id: "i1".to_string(),
+                    label: "Ship bin format".to_string(),
+                    domain_slot: DomainId::Architecture,
+                    deadline_window_active: true,
+                    lifecycle_state: IntentLifecycleState::StrictContract,
+                    ..Default::default()
+                }],
+                upserted_artifacts: vec![ArtifactNode {
+                    artifact_id: "a1".to_string(),
+                    label: "src/lib.rs".to_string(),
+                    linked_intent_ids: vec!["i1".to_string()],
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            upserted_artifacts: vec![ArtifactNode {
-                artifact_id: "a1".to_string(),
-                label: "src/lib.rs".to_string(),
-                linked_intent_ids: vec!["i1".to_string()],
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        )
+        .unwrap();
 
         let mut encoded = encode_project_graph_bin(&graph).unwrap();
         let decoded = decode_project_graph_bin(&encoded).unwrap();
@@ -936,29 +948,35 @@ mod tests {
             Some(DomainId::Implementation),
             15.0,
         );
-        session.realize(&GraphDelta {
-            upserted_intents: vec![IntentNode {
-                intent_id: "i_api".into(),
-                label: "Stabilize API".into(),
-                domain_slot: DomainId::Implementation,
-                lifecycle_state: IntentLifecycleState::ActiveCrucible,
+        crate::commit_graph_delta(
+            &mut session,
+            "fed_test",
+            100,
+            GraphDelta {
+                upserted_intents: vec![IntentNode {
+                    intent_id: "i_api".into(),
+                    label: "Stabilize API".into(),
+                    domain_slot: DomainId::Implementation,
+                    lifecycle_state: IntentLifecycleState::StrictContract,
+                    ..Default::default()
+                }],
+                upserted_artifacts: vec![ArtifactNode {
+                    artifact_id: "art_api".into(),
+                    label: "src/api.rs".into(),
+                    linked_intent_ids: vec!["i_api".into()],
+                    ..Default::default()
+                }],
+                upserted_verifications: vec![VerificationNode {
+                    verification_id: "ver_api".into(),
+                    label: "cargo test api".into(),
+                    linked_artifact_id: "art_api".into(),
+                    status: VerificationStatus::Untested,
+                    ..Default::default()
+                }],
                 ..Default::default()
-            }],
-            upserted_artifacts: vec![ArtifactNode {
-                artifact_id: "art_api".into(),
-                label: "src/api.rs".into(),
-                linked_intent_ids: vec!["i_api".into()],
-                ..Default::default()
-            }],
-            upserted_verifications: vec![VerificationNode {
-                verification_id: "ver_api".into(),
-                label: "cargo test api".into(),
-                linked_artifact_id: "art_api".into(),
-                status: VerificationStatus::Untested,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
+            },
+        )
+        .unwrap();
         session.record_session_delta(SessionTrajectoryDelta {
             session_id: "sess_alpha".into(),
             timestamp_utc: 100,

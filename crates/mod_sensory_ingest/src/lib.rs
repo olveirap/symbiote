@@ -35,9 +35,8 @@ pub use channels::{
 };
 pub use extractors::{
     BatchExtractionOutput, CommittedClaimRecord, DailyClaimLedger, EnvelopeParts,
-    ExtractedEntryKind, ExtractedNoteEntry, ExtractedOathCandidate, NoteBatchReconciler,
-    NoteReconciliationReport, ProofVerificationResult, ProofVerifier, ReconciliationOutcome,
-    DEFAULT_PROOF_MAX_AGE_SECS,
+    ExtractedEntryKind, ExtractedNoteEntry, NoteBatchReconciler, NoteReconciliationReport,
+    ProofVerificationResult, ProofVerifier, ReconciliationOutcome, DEFAULT_PROOF_MAX_AGE_SECS,
 };
 pub use plugins::*;
 
@@ -172,10 +171,10 @@ impl IpcIngestServer {
                 CanonicalActivityCategory::TacticalExecution => DomainId::Implementation,
                 CanonicalActivityCategory::KnowledgeExploration => DomainId::Research,
                 CanonicalActivityCategory::RigorousVerification => DomainId::Verification,
-                CanonicalActivityCategory::KineticHighIntensity => DomainId::Delivery,
-                CanonicalActivityCategory::SomaticEndurance => DomainId::Maintenance,
+                CanonicalActivityCategory::IntensiveSprint => DomainId::Delivery,
+                CanonicalActivityCategory::SustainedMaintenance => DomainId::Maintenance,
                 CanonicalActivityCategory::SocialAlignment => DomainId::Coordination,
-                CanonicalActivityCategory::LeisureAndSanctuary => DomainId::Recovery,
+                CanonicalActivityCategory::RestorativeBreak => DomainId::Recovery,
                 CanonicalActivityCategory::BoundaryOverdrive => DomainId::Overdrive,
             })?;
             let is_high_entropy = parts.event_kind == BoundaryEventKind::Abort
@@ -457,7 +456,8 @@ impl HeuristicFallback {
         } else if lower.contains("read") || lower.contains("literature") || lower.contains("notes")
         {
             DomainId::Research
-        } else if lower.contains("rest") || lower.contains("sanctuary") || lower.contains("sleep") {
+        } else if lower.contains("rest") || lower.contains("recovery") || lower.contains("cooldown")
+        {
             DomainId::Recovery
         } else if lower.contains("triage") || lower.contains("inbox") || lower.contains("meeting") {
             DomainId::Coordination
@@ -685,13 +685,13 @@ mod tests {
     #[test]
     fn test_dev_and_general_knowledge_plugins_rehydrate_and_slice_bottleneck() {
         let mut graph = IntentExecutionGraph::new(10.0);
-        graph.realize(&GraphDelta {
+        let init_delta = GraphDelta {
             upserted_intents: vec![IntentNode {
                 intent_id: "intent:raft".to_string(),
                 label: "Consensus Engine".to_string(),
                 domain_slot: DomainId::Architecture,
                 deadline_window_active: true,
-                lifecycle_state: IntentLifecycleState::ActiveCrucible,
+                lifecycle_state: IntentLifecycleState::StrictContract,
                 ..Default::default()
             }],
             upserted_artifacts: vec![ArtifactNode {
@@ -712,7 +712,14 @@ mod tests {
                 ..Default::default()
             }],
             ..Default::default()
-        });
+        };
+        let v0 = symbiote_core::CommitAuthority::verify(
+            &graph,
+            symbiote_core::CandidateGraphDelta::new("test", 1_700_000_000, init_delta),
+            1_700_000_000,
+        )
+        .unwrap();
+        graph.commit(v0).unwrap();
 
         let dev_plugin = DevCraftPlugin::new(vec!["consensus".to_string()]);
         let thrash_env = build_passive_envelope(
@@ -730,7 +737,13 @@ mod tests {
             .expect("rehydrate succeeds");
         assert_eq!(sig1.invariant_status, InvariantStatus::UnverifiedChurn);
         assert!(sig1.convergence_ratio < 0.35);
-        graph.realize(&delta1);
+        let v1 = symbiote_core::CommitAuthority::verify(
+            &graph,
+            symbiote_core::CandidateGraphDelta::new("test", 1_700_001_000, delta1),
+            1_700_001_000,
+        )
+        .unwrap();
+        graph.commit(v1).unwrap();
 
         let slice = graph
             .slice_bottleneck()
@@ -766,7 +779,7 @@ mod tests {
         // Save 1: Initial Logseq daily note with one completed activity and one TODO candidate goal
         channel.push_note_batch(
             "journals/2026_11_13.md",
-            "- [x] Ran 5km morning interval track\n- [ ] TODO Implement raft snapshot compaction\n",
+            "- [x] Benchmarked query planner p95 latency\n- [ ] TODO Implement raft snapshot compaction\n",
             1_700_600_000,
         );
         let batch1 = channel.drain_envelopes_at(1_700_600_000).unwrap();
@@ -794,7 +807,7 @@ mod tests {
         // Save 2: User re-saves the exact same content -> Layer 1A deduplicates; Layer 1B also stays idempotent
         channel.push_note_batch(
             "journals/2026_11_13.md",
-            "- [x] Ran 5km morning interval track\n- [ ] TODO Implement raft snapshot compaction\n",
+            "- [x] Benchmarked query planner p95 latency\n- [ ] TODO Implement raft snapshot compaction\n",
             1_700_600_060,
         );
         assert!(channel
@@ -805,7 +818,7 @@ mod tests {
         // Save 3: User appends a second distinct item while keeping line 1 intact -> NO double-count on line 1
         channel.push_note_batch(
             "journals/2026_11_13.md",
-            "- [x] Ran 5km morning interval track\n- Studied type theory lecture 45m\n- [ ] TODO Implement raft snapshot compaction\n",
+            "- [x] Benchmarked query planner p95 latency\n- Studied type theory lecture 45m\n- [ ] TODO Implement raft snapshot compaction\n",
             1_700_600_120,
         );
         let batch3 = channel.drain_envelopes_at(1_700_600_120).unwrap();
@@ -831,10 +844,10 @@ mod tests {
             .contains("type theory"));
         assert_eq!(ledger.committed_claims().len(), 2);
 
-        // Save 4: User modifies the existing first line in-place (5km -> 8km) -> AmbiguityConflict, zero mutation!
+        // Save 4: User modifies the existing first line in-place (p95 -> p99) -> AmbiguityConflict, zero mutation!
         channel.push_note_batch(
             "journals/2026_11_13.md",
-            "- [x] Ran 8km morning interval track\n- Studied type theory lecture 45m\n",
+            "- [x] Benchmarked query planner p99 latency\n- Studied type theory lecture 45m\n",
             1_700_600_240,
         );
         let batch4 = channel.drain_envelopes_at(1_700_600_240).unwrap();
@@ -867,7 +880,7 @@ mod tests {
 
         note_chan.push_note_batch(
             "journals/2026_11_13.md",
-            "- [x] Completed 5km morning cardio run\n",
+            "- [x] Completed consensus benchmark sprint\n",
             1_700_700_000,
         );
         let note_env = &note_chan.drain_envelopes_at(1_700_700_000).unwrap()[0];
@@ -888,7 +901,7 @@ mod tests {
         let mut meta = BTreeMap::new();
         meta.insert("exif_timestamp_utc".to_string(), "1700700300".to_string());
         proof_chan.stage_raw_bytes(
-            "morning cardio run",
+            "consensus benchmark sprint",
             ProofKind::PhotoExifReceipt,
             b"exif-jpeg-track-receipt-bytes",
             1_700_700_600,
@@ -1133,7 +1146,7 @@ mod tests {
 
         note_chan.push_note_batch(
             "journals/2026_11_18.md",
-            "- [x] Completed 5km morning cardio run\n",
+            "- [x] Completed consensus benchmark sprint\n",
             t0,
         );
         let note_env = &note_chan.drain_envelopes_at(t0).unwrap()[0];
@@ -1152,7 +1165,7 @@ mod tests {
         let mut meta = BTreeMap::new();
         meta.insert("exif_timestamp_utc".to_string(), (t0 + 60).to_string());
         proof_chan.stage_raw_bytes(
-            "morning cardio run",
+            "consensus benchmark sprint",
             ProofKind::PhotoExifReceipt,
             b"exif-receipt-attempt-1",
             t0 + 120,
@@ -1174,7 +1187,7 @@ mod tests {
         // Attempt 2: identical bytes -> must reject with ProofAlreadySatisfied
         let mut proof_chan_2 = ProofAttachmentChannel::default();
         proof_chan_2.stage_raw_bytes(
-            "morning cardio run",
+            "consensus benchmark sprint",
             ProofKind::PhotoExifReceipt,
             b"exif-receipt-attempt-1",
             t0 + 180,
@@ -1194,7 +1207,7 @@ mod tests {
         // Attempt 3: distinct bytes on the exact same already-verified node -> must reject
         let mut proof_chan_3 = ProofAttachmentChannel::default();
         proof_chan_3.stage_raw_bytes(
-            "morning cardio run",
+            "consensus benchmark sprint",
             ProofKind::GpsTraceLog,
             b"gps-receipt-different-bytes-exploit",
             t0 + 240,
@@ -1217,153 +1230,64 @@ mod tests {
     }
 
     #[test]
-    fn test_log_oath_candidate_vs_explicit() {
-        use symbiote_core::{AmbiguityKind, BehavioralPolarity, CrucibleWinCondition, OathSource};
-        use symbiote_semantic_provider::{DeterministicOverrideProvider, ManualExtractionOverride};
-
+    fn test_trust_tier_tau_scaling_applied_on_reconcile() {
         let provider = AdaptiveSemanticProvider::heuristic_only();
-        let mut ledger = DailyClaimLedger::new();
-        let mut graph = IntentExecutionGraph::default();
-        let mut chan = FreeformNoteChannel::in_memory();
         let t0 = 1_700_810_000u64;
 
-        // 1. Casual journal note -> CandidateOathConfirmation only (no active Crucible armed)
-        chan.push_note_batch(
-            "journals/2026_11_19_casual.md",
-            "Big release Friday—no 2 AM panic sessions\n",
+        let mut ledger_sub = DailyClaimLedger::new();
+        let mut graph_sub = IntentExecutionGraph::default();
+        let mut chan_sub = FreeformNoteChannel::in_memory();
+        chan_sub.push_note_batch(
+            "notes/2026_11_19_sub.md",
+            "- Formal proof verification of consensus invariants\n",
             t0,
         );
-        let casual_env = &chan.drain_envelopes_at(t0).unwrap()[0];
-        let casual_rep = NoteBatchReconciler::reconcile_freeform_note(
-            casual_env,
-            &mut ledger,
-            &mut graph,
+        let env_sub = &chan_sub.drain_envelopes_at(t0).unwrap()[0];
+        let rep_sub = NoteBatchReconciler::reconcile_freeform_note(
+            env_sub,
+            &mut ledger_sub,
+            &mut graph_sub,
             &provider,
         )
         .unwrap();
-
-        assert!(
-            casual_rep.explicit_oaths.is_empty() && casual_rep.spawned_crucibles.is_empty(),
-            "casual journal note must NOT silently arm an active Crucible"
-        );
-        assert_eq!(casual_rep.ambiguity_conflicts.len(), 1);
-        match &casual_rep.ambiguity_conflicts[0].conflict_kind {
-            AmbiguityKind::CandidateOathConfirmation(oath) => {
-                assert_eq!(oath.source, OathSource::LogCandidate);
-                assert_eq!(
-                    oath.target_polarity,
-                    BehavioralPolarity::TemperanceVsRecklessness
-                );
-                assert!(oath.verbatim_excerpt.contains("no 2 AM panic sessions"));
-                assert_eq!(
-                    oath.win_condition,
-                    CrucibleWinCondition::VerifiedBlockQuota {
-                        required_blocks: 3,
-                        min_eta: 0.60,
-                        max_overrides: 0,
-                    }
-                );
-            }
-            other => panic!("expected CandidateOathConfirmation, got {other:?}"),
-        }
-        assert!(
-            graph
-                .intents
-                .iter()
-                .any(|i| matches!(i.lifecycle_state, IntentLifecycleState::Candidate { .. })),
-            "casual oath must stay in IntentLifecycleState::Candidate until confirmed"
+        assert_eq!(rep_sub.emitted_signals.len(), 1);
+        let sub_eta = rep_sub.emitted_signals[0].convergence_ratio;
+        assert_eq!(
+            rep_sub.emitted_signals[0].trust_tier,
+            SourceTrustTier::SubjectiveSelfReport
         );
         assert!(
-            !graph
-                .intents
-                .iter()
-                .any(|i| i.lifecycle_state == IntentLifecycleState::ActiveCrucible),
-            "casual oath must not promote to ActiveCrucible prematurely"
+            sub_eta <= 0.45 + 1e-6,
+            "HighDisciplineGated self-report must be capped at 0.90 * tau(0.50) = 0.45, got {sub_eta}"
         );
 
-        // 2. Explicit shorthands (#oath, #crucible, "I swear...") -> LogExplicit + immediate CrucibleWindow
-        chan.push_note_batch(
-            "journals/2026_11_19_explicit.md",
-            "#oath Ship the auth boundary without avoiding hard conversations\n#crucible Verify every PR with unit tests before merge\nI swear no burnout crunch nights before Friday release\n",
-            t0 + 60,
-        );
-        let explicit_env = &chan.drain_envelopes_at(t0 + 60).unwrap()[0];
-        let explicit_rep = NoteBatchReconciler::reconcile_freeform_note(
-            explicit_env,
-            &mut ledger,
-            &mut graph,
+        let mut corr_env = env_sub.clone();
+        corr_env.trust_tier = SourceTrustTier::CorroboratedClaim;
+        let mut ledger_corr = DailyClaimLedger::new();
+        let mut graph_corr = IntentExecutionGraph::default();
+        let rep_corr = NoteBatchReconciler::reconcile_freeform_note(
+            &corr_env,
+            &mut ledger_corr,
+            &mut graph_corr,
             &provider,
         )
         .unwrap();
+        let corr_eta = rep_corr.emitted_signals[0].convergence_ratio;
+        assert!(corr_eta > sub_eta && corr_eta <= 0.80 + 1e-6);
 
-        assert!(
-            explicit_rep.ambiguity_conflicts.is_empty(),
-            "explicit shorthands bypass CandidateOathConfirmation"
-        );
-        assert_eq!(explicit_rep.explicit_oaths.len(), 3);
-        assert_eq!(explicit_rep.spawned_crucibles.len(), 3);
-        assert!(explicit_rep
-            .explicit_oaths
-            .iter()
-            .all(|o| o.source == OathSource::LogExplicit));
-        assert_eq!(
-            explicit_rep.explicit_oaths[0].target_polarity,
-            BehavioralPolarity::ValorVsAvoidance
-        );
-        assert_eq!(
-            explicit_rep.explicit_oaths[1].target_polarity,
-            BehavioralPolarity::DiscernmentVsThrashing
-        );
-        assert_eq!(
-            explicit_rep.explicit_oaths[2].target_polarity,
-            BehavioralPolarity::TemperanceVsRecklessness
-        );
-        assert_eq!(
-            explicit_rep.spawned_crucibles[0].starts_at,
-            (t0 + 60) as i64
-        );
-
-        // 3. Structured LLM JSON extraction respects the same Anti-Accidental-Curse Safeguard
-        let structured_provider = DeterministicOverrideProvider::manual(ManualExtractionOverride {
-            raw_json_override: Some(serde_json::json!({
-                "entries": [],
-                "extracted_oaths": [
-                    {
-                        "milestone_label": "Clean deploy",
-                        "verbatim_excerpt": "Need a clean deploy without skipping verification tests",
-                        "target_polarity": "DiscernmentVsThrashing",
-                        "duration_hours": 48
-                    },
-                    {
-                        "milestone_label": "Rest boundary",
-                        "verbatim_excerpt": "#oath Sleep by midnight every night this sprint",
-                        "target_polarity": "TemperanceVsRecklessness",
-                        "duration_hours": 96
-                    }
-                ]
-            })),
-            ..Default::default()
-        });
-        chan.push_note_batch(
-            "journals/2026_11_19_structured.md",
-            "Structured oath payload test\n",
-            t0 + 120,
-        );
-        let struct_env = &chan.drain_envelopes_at(t0 + 120).unwrap()[0];
-        let struct_rep = NoteBatchReconciler::reconcile_freeform_note(
-            struct_env,
-            &mut ledger,
-            &mut graph,
-            &structured_provider,
+        let mut proof_env = env_sub.clone();
+        proof_env.trust_tier = SourceTrustTier::VerifiedObjectiveProof;
+        let mut ledger_proof = DailyClaimLedger::new();
+        let mut graph_proof = IntentExecutionGraph::default();
+        let rep_proof = NoteBatchReconciler::reconcile_freeform_note(
+            &proof_env,
+            &mut ledger_proof,
+            &mut graph_proof,
+            &provider,
         )
         .unwrap();
-        assert_eq!(struct_rep.ambiguity_conflicts.len(), 1);
-        assert_eq!(struct_rep.explicit_oaths.len(), 1);
-        assert_eq!(struct_rep.spawned_crucibles.len(), 1);
-        assert_eq!(
-            struct_rep.explicit_oaths[0].target_polarity,
-            BehavioralPolarity::TemperanceVsRecklessness
-        );
+        let proof_eta = rep_proof.emitted_signals[0].convergence_ratio;
+        assert!(proof_eta >= corr_eta);
     }
 
     #[test]
@@ -1397,7 +1321,7 @@ mod tests {
         );
         assert_eq!(
             ledger.committed_claims()[0].category,
-            CanonicalActivityCategory::LeisureAndSanctuary
+            CanonicalActivityCategory::RestorativeBreak
         );
         assert_eq!(
             ledger.committed_claims()[0].category.discipline_tier(false),
@@ -1420,7 +1344,7 @@ mod tests {
 
         note_chan.push_note_batch(
             "journals/2026_11_18.md",
-            "- [x] Completed 5km morning cardio run\n",
+            "- [x] Completed consensus benchmark sprint\n",
             t0,
         );
         let note_env = &note_chan.drain_envelopes_at(t0).unwrap()[0];

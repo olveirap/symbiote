@@ -2,7 +2,7 @@
 //!
 //! Isolates OS-specific read-only permissions behind `#[cfg(unix)]` (`0o444` via `PermissionsExt`)
 //! and `#[cfg(windows)]` (`FILE_ATTRIBUTE_READONLY` via `Permissions::set_readonly`), while
-//! persisting an atomic `.symbiote/active_locks.json` manifest so crashed daemons can always
+//! persisting an atomic `.symbiote/permission_lease.json` manifest so crashed daemons can always
 //! restore write permissions via [`recover_or_release_all_locks`].
 
 use std::collections::BTreeSet;
@@ -16,7 +16,10 @@ use crate::drivers::ExocortexError;
 use crate::kernel::{ClearanceGate, ExocortexDirective};
 
 /// Relative manifest path inside a governed workspace storing currently locked implementation files.
-pub const ACTIVE_LOCKS_REL_PATH: &str = ".symbiote/active_locks.json";
+pub const PERMISSION_LEASE_REL_PATH: &str = ".symbiote/permission_lease.json";
+/// Legacy alias kept for callers checking the old constant name.
+pub const ACTIVE_LOCKS_REL_PATH: &str = PERMISSION_LEASE_REL_PATH;
+const LEGACY_LOCKS_REL_PATH: &str = ".symbiote/active_locks.json";
 
 /// Persisted record for a read-only locked implementation file.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -26,7 +29,7 @@ pub struct LockedFileRecord {
     pub previous_unix_mode: Option<u32>,
 }
 
-/// On-disk manifest written atomically to `<workspace>/.symbiote/active_locks.json`.
+/// On-disk manifest written atomically to `<workspace>/.symbiote/permission_lease.json`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActiveLockManifest {
     #[serde(default)]
@@ -174,7 +177,13 @@ fn resolve_under_workspace(workspace_root: &Path, rel_norm: &str) -> PathBuf {
 }
 
 fn manifest_path_for(workspace_root: &Path) -> PathBuf {
-    workspace_root.join(".symbiote").join("active_locks.json")
+    workspace_root
+        .join(".symbiote")
+        .join("permission_lease.json")
+}
+
+fn legacy_manifest_path_for(workspace_root: &Path) -> PathBuf {
+    workspace_root.join(LEGACY_LOCKS_REL_PATH)
 }
 
 fn write_manifest_atomic(
@@ -193,30 +202,37 @@ fn write_manifest_atomic(
     Ok(())
 }
 
-/// Restores write permissions on every file listed in `<workspace>/.symbiote/active_locks.json`
-/// and deletes the manifest. Safe to invoke after an abrupt daemon crash or on startup.
+/// Restores write permissions on every file listed in `<workspace>/.symbiote/permission_lease.json`
+/// (and legacy `.symbiote/permission_lease.json` if present) and deletes the manifest.
+/// Safe to invoke after an abrupt daemon crash or on startup.
 pub fn recover_or_release_all_locks(workspace_root: &Path) -> Result<Vec<PathBuf>, ExocortexError> {
-    let manifest_path = manifest_path_for(workspace_root);
-    if !manifest_path.is_file() {
-        return Ok(Vec::new());
-    }
-    let raw = fs::read(&manifest_path).map_err(|e| ExocortexError::IoError(e.to_string()))?;
-    let manifest: ActiveLockManifest =
-        serde_json::from_slice(&raw).map_err(|e| ExocortexError::IoError(e.to_string()))?;
-
     let mut unlocked = Vec::new();
-    for rec in manifest.locked_files {
-        if let Ok(rel_norm) = normalize_relative_path(&rec.relative_path) {
-            let full = resolve_under_workspace(workspace_root, &rel_norm);
-            if full.is_file() {
-                unlock_file_writable(&full, rec.previous_unix_mode)?;
-                unlocked.push(full);
+    for manifest_path in [
+        manifest_path_for(workspace_root),
+        legacy_manifest_path_for(workspace_root),
+    ] {
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let raw = fs::read(&manifest_path).map_err(|e| ExocortexError::IoError(e.to_string()))?;
+        let manifest: ActiveLockManifest =
+            serde_json::from_slice(&raw).map_err(|e| ExocortexError::IoError(e.to_string()))?;
+
+        for rec in manifest.locked_files {
+            if let Ok(rel_norm) = normalize_relative_path(&rec.relative_path) {
+                let full = resolve_under_workspace(workspace_root, &rel_norm);
+                if full.is_file() {
+                    unlock_file_writable(&full, rec.previous_unix_mode)?;
+                    if !unlocked.contains(&full) {
+                        unlocked.push(full);
+                    }
+                }
             }
         }
-    }
 
-    ensure_writable_for_replace(&manifest_path)?;
-    fs::remove_file(&manifest_path).map_err(|e| ExocortexError::IoError(e.to_string()))?;
+        ensure_writable_for_replace(&manifest_path)?;
+        fs::remove_file(&manifest_path).map_err(|e| ExocortexError::IoError(e.to_string()))?;
+    }
     Ok(unlocked)
 }
 
@@ -261,7 +277,7 @@ impl WorkspaceLockManager {
             .collect()
     }
 
-    /// Locks an existing implementation file read-only on disk and records it in `.symbiote/active_locks.json`.
+    /// Locks an existing implementation file read-only on disk and records it in `.symbiote/permission_lease.json`.
     ///
     /// Returns `Ok(false)` without locking when `rel_path` is a test/verification file or does not exist.
     pub fn lock_implementation_file(&mut self, rel_path: &str) -> Result<bool, ExocortexError> {
@@ -296,7 +312,7 @@ impl WorkspaceLockManager {
         Ok(true)
     }
 
-    /// Releases all active locks and removes `.symbiote/active_locks.json`.
+    /// Releases all active locks and removes `.symbiote/permission_lease.json`.
     pub fn release_all_locks(&mut self) -> Result<Vec<PathBuf>, ExocortexError> {
         let unlocked = recover_or_release_all_locks(&self.workspace_root)?;
         self.manifest.locked_files.clear();
@@ -313,7 +329,7 @@ impl WorkspaceLockManager {
             directive.clearance_gate,
             ClearanceGate::RequireVerification { .. }
                 | ClearanceGate::RequireTheoryReconciliation { .. }
-                | ClearanceGate::ReadOnlySanctuary
+                | ClearanceGate::ReadOnlyHalt
                 | ClearanceGate::EmergencyHalt { .. }
         );
 
@@ -373,7 +389,7 @@ mod tests {
             intent_id: "i_engine".into(),
             label: "Engine".into(),
             domain_slot: DomainId::Implementation,
-            lifecycle_state: IntentLifecycleState::ActiveCrucible,
+            lifecycle_state: IntentLifecycleState::StrictContract,
             deadline_window_active: true,
             ..Default::default()
         });
