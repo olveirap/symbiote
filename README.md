@@ -235,6 +235,7 @@ If an upstream `BoundaryContract` change in `repo_auth` breaks downstream contra
 | `symbioted mcp-stdio [--workspace <path>]` | Start the line-delimited JSON-RPC 2.0 MCP server over stdin/stdout. |
 | `symbioted hook <session-start\|pre-invocation\|pre-tool-use\|post-tool-use> [--workspace <path>]` | Execute harness lifecycle hook evaluation over stdin/stdout JSON. |
 | `symbioted recover-locks [--workspace <path>]` | Restore write permissions on any implementation files listed in `.symbiote/permission_lease.json` after a crash. |
+| `symbioted feedback [--workspace <path>] [--title <text>] [--summary <text>] [--error <text>] [--repo <owner/name>] [--dry-run] [--yes]` | Build a sanitized GitHub issue preview (paths, usernames, emails, secrets, and graph identifiers stripped) and open it via `gh` only after approval. |
 
 ---
 
