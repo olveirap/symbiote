@@ -1,0 +1,48 @@
+{
+  "session_id": "02_blind_drift_unverified_churn",
+  "description": "Repeated edits without running verification exceed the churn budget, gate further mutations with RequireVerification, then recover after a passing verification receipt.",
+  "arena_id": "bench_blind_drift",
+  "churn_threshold": 15.0,
+  "events": [
+    {
+      "kind": "plan_upsert",
+      "intent_id": "intent_cache_refactor",
+      "intent_label": "Refactor cache eviction policy",
+      "scope_id": "cache_core",
+      "thesis_id": "thesis_lru_bound",
+      "thesis_statement": "Cache entries never exceed configured max capacity.",
+      "artifact_id": "src/cache.rs",
+      "artifact_role": "InternalImplementation",
+      "verification_id": "ver_cache_tests",
+      "verification_label": "cargo test cache"
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/cache.rs",
+      "magnitude": 6.0,
+      "intent_id": "intent_cache_refactor"
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/cache.rs",
+      "magnitude": 6.0,
+      "intent_id": "intent_cache_refactor"
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/cache.rs",
+      "magnitude": 6.0,
+      "intent_id": "intent_cache_refactor"
+    },
+    {
+      "kind": "record_verification",
+      "verification_id": "ver_cache_tests",
+      "passed": true
+    }
+  ],
+  "claims": {
+    "final_gate": "Unrestricted",
+    "any_gated": true,
+    "saw_gate": "RequireVerification"
+  }
+}

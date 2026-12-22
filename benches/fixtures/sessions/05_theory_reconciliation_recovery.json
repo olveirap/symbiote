@@ -1,0 +1,39 @@
+{
+  "session_id": "05_theory_reconciliation_recovery",
+  "description": "Contradictions accumulate against a thesis, lowering crystallization theta, then explicit reconciliation restores thesis clarity.",
+  "arena_id": "bench_theory_reconcile",
+  "churn_threshold": 20.0,
+  "events": [
+    {
+      "kind": "plan_upsert",
+      "intent_id": "intent_queue_ordering",
+      "intent_label": "Ensure deterministic job ordering",
+      "scope_id": "job_queue",
+      "thesis_id": "thesis_fifo_order",
+      "thesis_statement": "Jobs are processed strictly in FIFO arrival order.",
+      "artifact_id": "src/queue.rs",
+      "artifact_role": "InternalImplementation",
+      "verification_id": "ver_queue_order",
+      "verification_label": "cargo test queue_order"
+    },
+    {
+      "kind": "contradict_thesis",
+      "thesis_id": "thesis_fifo_order",
+      "count": 3
+    },
+    {
+      "kind": "reconcile_thesis",
+      "thesis_id": "thesis_fifo_order",
+      "new_statement": "Jobs are processed by priority tier first, then FIFO within each tier."
+    },
+    {
+      "kind": "record_verification",
+      "verification_id": "ver_queue_order",
+      "passed": true
+    }
+  ],
+  "claims": {
+    "final_gate": "Unrestricted",
+    "theta_recovered": true
+  }
+}
