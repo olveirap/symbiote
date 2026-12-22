@@ -30,3 +30,13 @@ Each layer tracks **intents**, **scopes**, **theses** ($\Theta$ epistemic crysta
 - **Agent circular thrashing (`BlindDrift` / high churn without verification):** Symbiote blocks further blind edits (`RequireVerification`) until an objective verification passes.
 - **Oscillating goals or user-agent conflict (`OscillatingConflict` / `AllowedWithFriction`):** Symbiote detects A -> B -> A alternation across intents/theses on the same artifact and requires explicit `symbiote_reconcile_thesis` before resuming.
 - **Breaking downstream contracts (`BoundaryShockwave`):** When changing a `BoundaryContract` breaks downstream dependents, `RequireTheoryReconciliation` prevents local hacks and preserves upstream/downstream consensus across repositories and projects.
+
+## Reporting Symbiote Issues (Sanitized Feedback)
+
+When a Symbiote tool or hook hits an unexpected error, generate a **sanitized preview** for the user to review before opening a GitHub issue:
+
+```powershell
+symbioted feedback --dry-run --summary "<what happened>" --error "<tool error text>"
+```
+
+The command strips workspace paths, usernames, emails, URL credentials, token patterns, and all project graph identifiers/prose (keeping only anonymous counts and metrics). Only run without `--dry-run` (or with `--yes`) after the user explicitly approves the preview.

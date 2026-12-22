@@ -1,3 +1,5 @@
+mod feedback;
+
 use mod_exocortex::{
     commit_graph_delta, execute_shim, install_path_shims, load_project_graph_bin,
     save_project_graph_bin, ActionKind, ActionVerdict, ActorActionProposal, ClearanceGate,
@@ -54,6 +56,10 @@ enum Command {
         workspace: Option<PathBuf>,
         duration_ms: Option<u64>,
     },
+    Feedback {
+        workspace: Option<PathBuf>,
+        options: feedback::FeedbackOptions,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +105,7 @@ fn help_text() -> String {
         "  symbioted install-shims [--workspace <path>] [--shim-dir <path>] [--commands <csv>]\n",
         "  symbioted shim <command> [--workspace <path>] [--shim-dir <path>] -- [args...]\n",
         "  symbioted watch [--workspace <path>] [--duration-ms <ms>]\n",
+        "  symbioted feedback [--workspace <path>] [--title <text>] [--summary <text>] [--error <text>] [--repo <owner/name>] [--dry-run] [--yes]\n",
         "  symbioted --version | --help\n"
     )
     .to_string()
@@ -130,10 +137,83 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         "install-shims" => parse_install_shims_args(&args[1..]),
         "shim" => parse_shim_args(&args[1..]),
         "watch" => parse_watch_args(&args[1..]),
+        "feedback" => parse_feedback_args(&args[1..]),
         other => Err(format!(
             "Unknown subcommand '{other}'. Run 'symbioted --help'."
         )),
     }
+}
+
+fn parse_feedback_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut title = None;
+    let mut summary = None;
+    let mut error = None;
+    let mut repo = feedback::DEFAULT_FEEDBACK_REPO.to_string();
+    let mut dry_run = false;
+    let mut yes = false;
+    let mut i = 0;
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--title" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--title'".to_string())?;
+                title = Some(val.clone());
+                i += 2;
+            }
+            "--summary" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--summary'".to_string())?;
+                summary = Some(val.clone());
+                i += 2;
+            }
+            "--error" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--error'".to_string())?;
+                error = Some(val.clone());
+                i += 2;
+            }
+            "--repo" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected owner/name after '--repo'".to_string())?;
+                repo = val.clone();
+                i += 2;
+            }
+            "--dry-run" => {
+                dry_run = true;
+                i += 1;
+            }
+            "--yes" | "-y" => {
+                yes = true;
+                i += 1;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for feedback")),
+        }
+    }
+
+    Ok(Command::Feedback {
+        workspace,
+        options: feedback::FeedbackOptions {
+            title,
+            summary,
+            error,
+            repo,
+            dry_run,
+            yes,
+        },
+    })
 }
 
 fn parse_install_shims_args(args: &[String]) -> Result<Command, String> {
@@ -1116,6 +1196,10 @@ fn run_cli(args: &[String]) -> Result<i32, String> {
             }
             let _ = mod_exocortex::recover_or_release_all_locks(&ws);
             Ok(0)
+        }
+        Command::Feedback { workspace, options } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            feedback::run_feedback_interactive(&ws, &options)
         }
     }
 }
