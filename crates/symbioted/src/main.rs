@@ -449,9 +449,77 @@ fn resolve_workspace_root(explicit: Option<&Path>, payload_cwd: Option<&str>) ->
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// Resolves a Git worktree back to its parent repository root so all worktrees share a single
+/// `.symbiote/` directory (and discover the parent repository's L2 `Project` ancestor).
+fn resolve_symbiote_root(workspace: &Path) -> PathBuf {
+    let dot_git = workspace.join(".git");
+    if !dot_git.is_file() {
+        return workspace.to_path_buf();
+    }
+    let Ok(contents) = std::fs::read_to_string(&dot_git) else {
+        return workspace.to_path_buf();
+    };
+    let Some(raw_gitdir) = contents
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return workspace.to_path_buf();
+    };
+
+    let gitdir_path = PathBuf::from(raw_gitdir);
+    let resolved_gitdir = if gitdir_path.is_absolute() {
+        gitdir_path
+    } else {
+        workspace.join(gitdir_path)
+    };
+
+    // Standard Git worktree layout: <main_repo>/.git/worktrees/<name>
+    // Also honor an explicit <gitdir>/commondir file when present.
+    let commondir_file = resolved_gitdir.join("commondir");
+    if commondir_file.is_file() {
+        if let Ok(raw_common) = std::fs::read_to_string(&commondir_file) {
+            let trimmed = raw_common.trim();
+            if !trimmed.is_empty() {
+                let common_path = PathBuf::from(trimmed);
+                let common_dir = if common_path.is_absolute() {
+                    common_path
+                } else {
+                    resolved_gitdir.join(common_path)
+                };
+                let normalized = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
+                if normalized.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                    if let Some(repo_root) = normalized.parent() {
+                        if repo_root.is_dir() {
+                            return repo_root.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(worktrees_dir) = resolved_gitdir.parent() {
+        if worktrees_dir.file_name().and_then(|n| n.to_str()) == Some("worktrees") {
+            if let Some(git_dir) = worktrees_dir.parent() {
+                if git_dir.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                    if let Some(repo_root) = git_dir.parent() {
+                        if repo_root.is_dir() {
+                            return repo_root.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    workspace.to_path_buf()
+}
+
 fn default_arena_id(workspace: &Path) -> String {
-    workspace
-        .file_name()
+    let root = resolve_symbiote_root(workspace);
+    root.file_name()
         .and_then(|n| n.to_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -460,7 +528,7 @@ fn default_arena_id(workspace: &Path) -> String {
 }
 
 fn graph_paths(workspace: &Path) -> (PathBuf, PathBuf) {
-    let symbiote_dir = workspace.join(".symbiote");
+    let symbiote_dir = resolve_symbiote_root(workspace).join(".symbiote");
     (
         symbiote_dir.join("project_graph.bin"),
         symbiote_dir.join("active_lens.md"),
@@ -493,7 +561,8 @@ fn build_host_and_tick(
         config.default_churn_budget = graph.churn_threshold;
     }
     let mut host = ExocortexHost::new(config, driver);
-    let _ = host.federation.discover_hierarchy(workspace);
+    let symbiote_root = resolve_symbiote_root(workspace);
+    let _ = host.federation.discover_hierarchy(&symbiote_root);
     let report = host.federation.synchronize_and_evaluate();
     let (directive, _) = host
         .tick_and_realize(now_utc, graph, graph.mean_convergence_eta(), None)
@@ -515,12 +584,14 @@ fn run_init(
         .map(ToString::to_string)
         .unwrap_or_else(|| default_arena_id(&ws));
 
+    let symbiote_root = resolve_symbiote_root(&ws);
     let target_path = if scope == ArenaScope::Session {
-        ws.join(".symbiote")
+        symbiote_root
+            .join(".symbiote")
             .join("sessions")
             .join(format!("{resolved_id}.bin"))
     } else {
-        ws.join(".symbiote").join("project_graph.bin")
+        symbiote_root.join(".symbiote").join("project_graph.bin")
     };
 
     let mut graph = if target_path.is_file() {
@@ -551,7 +622,12 @@ fn run_init(
     save_project_graph_bin(&graph, &target_path).map_err(|e| e.to_string())?;
 
     let (_, lens_path) = graph_paths(&ws);
-    if scope != ArenaScope::Session || !ws.join(".symbiote").join("project_graph.bin").exists() {
+    if scope != ArenaScope::Session
+        || !symbiote_root
+            .join(".symbiote")
+            .join("project_graph.bin")
+            .exists()
+    {
         let (_, _, _) = build_host_and_tick(&ws, &graph, now_unix_seconds())?;
     }
 
@@ -1473,5 +1549,53 @@ mod tests {
         assert!(!mod_exocortex::is_file_readonly(&impl_file).unwrap());
 
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn worktree_resolves_shared_symbiote_dir_and_parent_repo_arena_id() {
+        let root = temp_ws("worktree_shared");
+        let main_repo = root.join("my_repo");
+        let git_wt_admin = main_repo.join(".git").join("worktrees").join("feat_branch");
+        let wt_dir = root.join("my_repo.worktrees").join("feat_branch");
+        fs::create_dir_all(&git_wt_admin).unwrap();
+        fs::create_dir_all(&wt_dir).unwrap();
+        fs::write(
+            wt_dir.join(".git"),
+            format!("gitdir: {}\n", git_wt_admin.display()),
+        )
+        .unwrap();
+
+        let resolved = resolve_symbiote_root(&wt_dir);
+        assert_eq!(resolved, main_repo);
+        assert_eq!(default_arena_id(&wt_dir), "my_repo");
+
+        let (graph_path, lens_path) = graph_paths(&wt_dir);
+        assert_eq!(
+            graph_path,
+            main_repo.join(".symbiote").join("project_graph.bin")
+        );
+        assert_eq!(
+            lens_path,
+            main_repo.join(".symbiote").join("active_lens.md")
+        );
+
+        let out = run_init(
+            Some(&wt_dir),
+            ArenaScope::Session,
+            Some("my_repo"),
+            Some("sess_wt"),
+            20.0,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            PathBuf::from(parsed["graph_path"].as_str().unwrap()),
+            main_repo
+                .join(".symbiote")
+                .join("sessions")
+                .join("sess_wt.bin")
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
