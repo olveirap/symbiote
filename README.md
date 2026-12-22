@@ -97,6 +97,8 @@ symbioted init --workspace . --scope repository
 symbioted inspect --workspace .
 ```
 
+> **Git worktrees:** `symbioted` automatically resolves Git worktrees (via the `.git` file `gitdir:` / `commondir`) back to the parent repository's `.symbiote/` directory so there is one shared state per repo. For tools that read `.symbiote/active_lens.md` directly inside a worktree, link `<worktree>/.symbiote` to `<main_repo>/.symbiote` (e.g., `New-Item -ItemType Junction` on Windows or `ln -s` on Linux/macOS). Concurrent agents should write to isolated L0 session graphs (`.symbiote/sessions/<id>.bin`) and reconcile into the L1 repository graph when a session ends.
+
 ---
 
 ## Walkthrough Examples
