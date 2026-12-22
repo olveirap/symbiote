@@ -238,6 +238,20 @@ If an upstream `BoundaryContract` change in `repo_auth` breaks downstream contra
 
 ---
 
+## Session Benchmarks
+
+To validate Symbiote's epistemic metric claims against realistic session replay traces (`benches/fixtures/sessions/`):
+
+```powershell
+# Run as an integration test (fails if any metric claim regresses)
+cargo test --test session_benchmarks -- --nocapture
+
+# Print the full Markdown scorecard
+cargo bench --bench session_benchmarks
+```
+
+---
+
 ## Documentation & Contributing
 
 - [Cross-Platform Install & Run Guide (`docs/INSTALL_AND_RUN.md`)](./docs/INSTALL_AND_RUN.md)
