@@ -503,6 +503,7 @@ mod tests {
                     crystallization_score: 0.72,
                     baseline_scope: Default::default(),
                     inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
                     artifact_id: "art_1".to_string(),
@@ -532,6 +533,7 @@ mod tests {
             leaf_churn: 10.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.88,
+            ..Default::default()
         });
         graph
     }

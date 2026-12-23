@@ -40,3 +40,8 @@ symbioted feedback --dry-run --summary "<what happened>" --error "<tool error te
 ```
 
 The command strips workspace paths, usernames, emails, URL credentials, token patterns, and all project graph identifiers/prose (keeping only anonymous counts and metrics). Only run without `--dry-run` (or with `--yes`) after the user explicitly approves the preview.
+
+## Live Operator TUI & External `projections` Adapter
+
+- Start the local IPC control plane with `symbioted serve-ipc --workspace <path>` and attach the 3-tier keyboard-first TUI with `symbioted tui --workspace <path>` (use `--quiet` or `[m]` for 0-motion mode).
+- Use `[t]` for multi-session theory coalescing (provisional `ThesisNode` cards, `OscillatingConflict` diffs, and `BoundaryShockwave` ripple acknowledgment), `[c]` for the end-of-session receipt modal, and `[p]` to open external `githubnext/projections` comparison diffs (pinned CLI version `0.1.0`; gracefully falls back offline when no artifact is present).

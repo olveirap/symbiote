@@ -14,6 +14,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
+  PROJECTIONS_CLI_VERSION: "0.1.0"
 
 jobs:
   lint-and-hygiene:
@@ -75,3 +76,6 @@ jobs:
 
       - name: Run black-box binary interposer and SIGKILL recovery E2E tests
         run: cargo test -p symbioted --test e2e_binary_interposer
+
+      - name: Run TUI, coalescing, and projections adapter E2E tests
+        run: cargo test --test e2e_tui_coalescing_projections

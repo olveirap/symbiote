@@ -460,6 +460,7 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         leaf_churn: 0.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.85,
+        ..Default::default()
     });
 
     let mut proj_b = IntentExecutionGraph::with_arena(
@@ -497,6 +498,7 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         leaf_churn: 5.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.15,
+        ..Default::default()
     });
 
     let mut proj_c = IntentExecutionGraph::with_arena(
@@ -534,6 +536,7 @@ fn story_03_intra_project_divergence_cross_project_ripple_and_intent_drift() {
         leaf_churn: 5.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.15,
+        ..Default::default()
     });
 
     let mut host_b = ExocortexHost::new(

@@ -947,6 +947,7 @@ mod tests {
             crystallization_score: 0.5,
                     baseline_scope: Default::default(),
                     inherits_from_thesis_id: None,
+            ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {
             artifact_id: "art_boundary".into(),
@@ -968,6 +969,7 @@ mod tests {
                 leaf_churn: 0.0,
                 verification_outcome: InvariantStatus::UnverifiedChurn,
                 session_eta: 0.3,
+                ..Default::default()
             });
         }
 

@@ -1,5 +1,6 @@
 mod feedback;
 mod theory_views;
+mod tui;
 
 use mod_exocortex::{
     commit_graph_delta, execute_shim, install_path_shims, load_project_graph_bin,
@@ -66,6 +67,16 @@ enum Command {
         workspace: Option<PathBuf>,
         options: feedback::FeedbackOptions,
     },
+    ServeIpc {
+        workspace: Option<PathBuf>,
+        endpoint: Option<String>,
+    },
+    Tui {
+        workspace: Option<PathBuf>,
+        endpoint: Option<String>,
+        quiet: bool,
+        once: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +124,8 @@ fn help_text() -> String {
         "  symbioted shim <command> [--workspace <path>] [--shim-dir <path>] -- [args...]\n",
         "  symbioted watch [--workspace <path>] [--duration-ms <ms>]\n",
         "  symbioted feedback [--workspace <path>] [--title <text>] [--summary <text>] [--error <text>] [--repo <owner/name>] [--dry-run] [--yes]\n",
+        "  symbioted serve-ipc [--workspace <path>] [--endpoint <name>]\n",
+        "  symbioted tui [--workspace <path>] [--endpoint <name>] [--quiet] [--once]\n",
         "  symbioted --version | --help\n"
     )
     .to_string()
@@ -146,6 +159,8 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         "shim" => parse_shim_args(&args[1..]),
         "watch" => parse_watch_args(&args[1..]),
         "feedback" => parse_feedback_args(&args[1..]),
+        "serve-ipc" => parse_serve_ipc_args(&args[1..]),
+        "tui" => parse_tui_args(&args[1..]),
         other => Err(format!(
             "Unknown subcommand '{other}'. Run 'symbioted --help'."
         )),
@@ -221,6 +236,76 @@ fn parse_feedback_args(args: &[String]) -> Result<Command, String> {
             dry_run,
             yes,
         },
+    })
+}
+
+fn parse_serve_ipc_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut endpoint = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--endpoint" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected name after '--endpoint'".to_string())?;
+                endpoint = Some(val.clone());
+                i += 2;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for serve-ipc")),
+        }
+    }
+    Ok(Command::ServeIpc {
+        workspace,
+        endpoint,
+    })
+}
+
+fn parse_tui_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut endpoint = None;
+    let mut quiet = false;
+    let mut once = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--endpoint" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected name after '--endpoint'".to_string())?;
+                endpoint = Some(val.clone());
+                i += 2;
+            }
+            "--quiet" => {
+                quiet = true;
+                i += 1;
+            }
+            "--once" => {
+                once = true;
+                i += 1;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for tui")),
+        }
+    }
+    Ok(Command::Tui {
+        workspace,
+        endpoint,
+        quiet,
+        once,
     })
 }
 
@@ -882,6 +967,7 @@ fn run_seed(workspace: Option<&Path>, source: &Path) -> Result<String, String> {
                 leaf_churn: 0.0,
                 verification_outcome: InvariantStatus::UnverifiedChurn,
                 session_eta: trust,
+                ..Default::default()
             });
             events_replayed += 1;
         }
@@ -1246,6 +1332,7 @@ fn apply_post_tool_observation(
                     leaf_churn: if is_boundary { 0.0 } else { delta_churn },
                     verification_outcome: InvariantStatus::UnverifiedChurn,
                     session_eta: next_eta,
+                    ..Default::default()
                 });
                 return true;
             }
@@ -1292,6 +1379,7 @@ fn apply_post_tool_observation(
                     InvariantStatus::Verified
                 },
                 session_eta: if failed { 0.25 } else { 0.90 },
+                ..Default::default()
             });
             true
         }
@@ -1553,6 +1641,28 @@ fn run_cli(args: &[String]) -> Result<i32, String> {
         Command::Feedback { workspace, options } => {
             let ws = resolve_workspace_root(workspace.as_deref(), None);
             feedback::run_feedback_interactive(&ws, &options)
+        }
+        Command::ServeIpc {
+            workspace,
+            endpoint,
+        } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            let ep = endpoint.unwrap_or_else(|| mod_exocortex::default_ipc_endpoint(&ws));
+            let mut server =
+                mod_exocortex::IpcServer::bind(ep, ws).map_err(|e| format!("{e:?}"))?;
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            server.serve_until(stop).map_err(|e| format!("{e:?}"))?;
+            Ok(0)
+        }
+        Command::Tui {
+            workspace,
+            endpoint,
+            quiet,
+            once,
+        } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            tui::run_tui(ws, endpoint, quiet, once)?;
+            Ok(0)
         }
     }
 }

@@ -52,6 +52,7 @@ fn test_sidecar_disposable_rebuild() {
         leaf_churn: 8.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.90,
+        ..Default::default()
     }];
 
     let mut sidecar = TheoryProjectionSidecar::new("heuristic-v1");
@@ -100,6 +101,7 @@ fn test_company_baseline_violation_escalation() {
         leaf_churn: 4.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.25,
+        ..Default::default()
     };
     graph.trajectory_history.push(delta.clone());
 
@@ -140,6 +142,7 @@ fn test_heuristic_only_projection_fallback() {
         leaf_churn: 10.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.95,
+        ..Default::default()
     };
     let summary = ProjectionSummary {
         boundary_to_leaf_ratio: 0.1,

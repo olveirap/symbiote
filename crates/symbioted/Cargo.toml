@@ -18,6 +18,8 @@ mod_sensory_ingest = { workspace = true }
 mod_exocortex = { workspace = true }
 serde = { workspace = true, features = ["std", "derive"] }
 serde_json = { workspace = true, features = ["std"] }
+ratatui = "0.30.2"
+crossterm = "0.29.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"

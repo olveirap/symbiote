@@ -36,6 +36,10 @@ path = "tests/work_safe_hygiene.rs"
 name = "session_benchmarks"
 path = "tests/session_benchmarks.rs"
 
+[[test]]
+name = "e2e_tui_coalescing_projections"
+path = "tests/e2e_tui_coalescing_projections.rs"
+
 [[bench]]
 name = "exocortex_bench"
 path = "benches/exocortex_bench.rs"
