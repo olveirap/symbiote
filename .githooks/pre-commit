@@ -1,0 +1,18 @@
+#!/usr/bin/env sh
+set -eu
+
+export RUSTFLAGS="${RUSTFLAGS:-"-D warnings"}"
+
+echo "[pre-commit] 1/4 cargo fmt --all -- --check"
+cargo fmt --all -- --check
+
+echo "[pre-commit] 2/4 cargo check -p symbiote_core --no-default-features"
+cargo check -p symbiote_core --no-default-features
+
+echo "[pre-commit] 3/4 cargo clippy --workspace --all-targets -- -D warnings"
+cargo clippy --workspace --all-targets -- -D warnings
+
+echo "[pre-commit] 4/4 cargo test --test work_safe_hygiene"
+cargo test --test work_safe_hygiene
+
+echo "[pre-commit] All CI lint & hygiene checks passed."

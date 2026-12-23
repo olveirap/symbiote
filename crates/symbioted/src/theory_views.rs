@@ -6,6 +6,8 @@
 //! - Single-keystroke adjudication actions: `[1] Snap to Baseline`, `[2] Fork Theory`,
 //!   `[3] Update Baseline`, `[p] Open Projection`.
 
+#![allow(dead_code)]
+
 use mod_exocortex::{commit_graph_delta, ExocortexError, PrimitiveTensionCard};
 use serde::{Deserialize, Serialize};
 use symbiote_core::{
