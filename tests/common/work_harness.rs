@@ -248,6 +248,7 @@ impl WorkScenarioHarness {
                         .collect(),
                     contradiction_count: 0,
                     crystallization_score: initial_theta,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
@@ -297,6 +298,7 @@ impl WorkScenarioHarness {
             leaf_churn,
             verification_outcome: outcome,
             session_eta,
+            ..Default::default()
         });
     }
 

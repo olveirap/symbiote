@@ -909,6 +909,7 @@ impl WorkstationArenaDriver {
             leaf_churn,
             verification_outcome,
             session_eta,
+            ..Default::default()
         };
 
         let event_kind = match verification_outcome {
@@ -1086,6 +1087,7 @@ impl WorkstationArenaDriver {
                         .and_then(|v| v.as_u64())
                         .unwrap_or(0) as u32,
                     crystallization_score,
+                    ..Default::default()
                 });
             }
         }
@@ -1956,6 +1958,7 @@ mod tests {
             linked_artifact_ids: vec!["art_jwt_contract".to_string(), "art_jwt_impl".to_string()],
             contradiction_count: 0,
             crystallization_score: 0.65,
+            ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {
             artifact_id: "art_jwt_contract".to_string(),
@@ -2106,6 +2109,7 @@ mod tests {
             linked_artifact_ids: vec!["art_jwt_contract".to_string()],
             contradiction_count: 0,
             crystallization_score: 0.65,
+            ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {
             artifact_id: "art_jwt_contract".to_string(),
