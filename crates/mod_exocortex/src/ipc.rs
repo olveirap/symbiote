@@ -14,7 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use interprocess::local_socket::prelude::*;
 #[cfg(unix)]
 use interprocess::local_socket::{GenericFilePath, ToFsName};
-use interprocess::local_socket::{GenericNamespaced, ListenerOptions, Stream, ToNsName};
+#[cfg(windows)]
+use interprocess::local_socket::{GenericNamespaced, ToNsName};
+use interprocess::local_socket::{ListenerOptions, Stream};
 use mod_sensory_ingest::load_workspace_projections;
 use serde::{Deserialize, Serialize};
 use symbiote_core::{
