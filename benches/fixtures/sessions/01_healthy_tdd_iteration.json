@@ -1,0 +1,48 @@
+{
+  "session_id": "01_healthy_tdd_iteration",
+  "description": "Plan an internal implementation task, make small edits, and run passing tests after each edit.",
+  "arena_id": "bench_healthy_tdd",
+  "churn_threshold": 20.0,
+  "events": [
+    {
+      "kind": "plan_upsert",
+      "intent_id": "intent_parser_fix",
+      "intent_label": "Fix edge case in CSV delimiter parsing",
+      "scope_id": "csv_parser",
+      "thesis_id": "thesis_rfc4180",
+      "thesis_statement": "Quoted fields may contain delimiters and escaped quotes per RFC 4180.",
+      "artifact_id": "src/csv_parser.rs",
+      "artifact_role": "InternalImplementation",
+      "verification_id": "ver_csv_unit",
+      "verification_label": "cargo test csv_parser"
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/csv_parser.rs",
+      "magnitude": 4.0,
+      "intent_id": "intent_parser_fix"
+    },
+    {
+      "kind": "record_verification",
+      "verification_id": "ver_csv_unit",
+      "passed": true
+    },
+    {
+      "kind": "mutate",
+      "artifact_id": "src/csv_parser.rs",
+      "magnitude": 3.0,
+      "intent_id": "intent_parser_fix"
+    },
+    {
+      "kind": "record_verification",
+      "verification_id": "ver_csv_unit",
+      "passed": true
+    }
+  ],
+  "claims": {
+    "final_gate": "Unrestricted",
+    "any_gated": false,
+    "min_final_eta": 0.5,
+    "min_final_theta": 0.5
+  }
+}

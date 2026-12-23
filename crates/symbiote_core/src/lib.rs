@@ -152,6 +152,9 @@ mod tests {
                     linked_artifact_ids: vec!["art_contract".into(), "art_leaf".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.50,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![
                     ArtifactNode {
@@ -190,6 +193,7 @@ mod tests {
                 leaf_churn: 12.0,
                 verification_outcome: InvariantStatus::Verified,
                 session_eta: 0.90,
+                ..Default::default()
             });
         }
         assert!(leaf_graph.mean_crystallization_theta() > 0.80);
@@ -212,6 +216,9 @@ mod tests {
                     linked_artifact_ids: vec!["artifact_session_rs".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
                     artifact_id: "artifact_session_rs".into(),
@@ -237,6 +244,7 @@ mod tests {
                 leaf_churn: 2.0,
                 verification_outcome: InvariantStatus::UnverifiedChurn,
                 session_eta: 0.35,
+                ..Default::default()
             });
         }
         let osc_slice = osc_graph
@@ -312,6 +320,7 @@ mod tests {
             leaf_churn: 0.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.80,
+            ..Default::default()
         });
         shock_graph.record_session_delta(SessionTrajectoryDelta {
             session_id: "web_fail".into(),
@@ -322,6 +331,7 @@ mod tests {
             leaf_churn: 4.0,
             verification_outcome: InvariantStatus::BrokenConstraint,
             session_eta: 0.15,
+            ..Default::default()
         });
         shock_graph.record_session_delta(SessionTrajectoryDelta {
             session_id: "mobile_fail".into(),
@@ -332,6 +342,7 @@ mod tests {
             leaf_churn: 4.0,
             verification_outcome: InvariantStatus::BrokenConstraint,
             session_eta: 0.15,
+            ..Default::default()
         });
         let shock_slice = shock_graph
             .slice_bottleneck()
@@ -359,6 +370,9 @@ mod tests {
                     linked_artifact_ids: vec!["artifact_session_rs".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
                     artifact_id: "artifact_session_rs".into(),
@@ -393,6 +407,7 @@ mod tests {
                 leaf_churn: 2.0,
                 verification_outcome: InvariantStatus::UnverifiedChurn,
                 session_eta: 0.30,
+                ..Default::default()
             });
         }
         assert!(matches!(
@@ -409,6 +424,7 @@ mod tests {
             leaf_churn: 8.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.92,
+            ..Default::default()
         });
         assert!(
             graph.slice_bottleneck().is_none(),
@@ -427,6 +443,9 @@ mod tests {
                     linked_artifact_ids: vec!["artifact_session_rs".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
                     artifact_id: "artifact_session_rs".into(),
@@ -452,6 +471,7 @@ mod tests {
                 leaf_churn: 2.0,
                 verification_outcome: InvariantStatus::UnverifiedChurn,
                 session_eta: 0.30,
+                ..Default::default()
             });
         }
         assert!(!rec_graph.reconcile_thesis("thesis_session", "   ", 320));
@@ -473,6 +493,7 @@ mod tests {
             leaf_churn: 6.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.90,
+            ..Default::default()
         });
         assert!(
             rec_graph.slice_bottleneck().is_none(),
@@ -508,6 +529,9 @@ mod tests {
                     linked_artifact_ids: vec!["art_c".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.7,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![
                     ArtifactNode {
@@ -567,6 +591,7 @@ mod tests {
             leaf_churn: 10.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.9,
+            ..Default::default()
         });
         graph.record_session_delta(SessionTrajectoryDelta {
             session_id: "w_fail".into(),
@@ -577,6 +602,7 @@ mod tests {
             leaf_churn: 3.0,
             verification_outcome: InvariantStatus::BrokenConstraint,
             session_eta: 0.2,
+            ..Default::default()
         });
         graph.record_session_delta(SessionTrajectoryDelta {
             session_id: "m_fail".into(),
@@ -587,6 +613,7 @@ mod tests {
             leaf_churn: 3.0,
             verification_outcome: InvariantStatus::BrokenConstraint,
             session_eta: 0.2,
+            ..Default::default()
         });
         assert!(
             !matches!(
@@ -607,6 +634,7 @@ mod tests {
             leaf_churn: 0.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.85,
+            ..Default::default()
         });
         assert!(wave_graph.reconcile_thesis("th_c", "Contract v2", 220));
         commit_delta(
@@ -637,6 +665,7 @@ mod tests {
                 leaf_churn: 5.0,
                 verification_outcome: InvariantStatus::Verified,
                 session_eta: 0.9,
+                ..Default::default()
             });
         }
         assert!(
@@ -670,6 +699,9 @@ mod tests {
                     linked_artifact_ids: vec!["art_contract".into(), "art_leaf".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.65,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_intents: vec![
                     IntentNode {
@@ -730,6 +762,7 @@ mod tests {
             leaf_churn: 12.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.90,
+            ..Default::default()
         });
 
         let summary: ArenaTrajectorySummary = graph.distill_summary(ArenaScope::Project);
@@ -787,6 +820,9 @@ mod tests {
                     ],
                     contradiction_count: 0,
                     crystallization_score: 0.70,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![
                     ArtifactNode {
@@ -817,6 +853,7 @@ mod tests {
             leaf_churn: 0.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.85,
+            ..Default::default()
         });
 
         let mut web_graph = IntentExecutionGraph::with_arena(
@@ -859,6 +896,7 @@ mod tests {
             leaf_churn: 5.0,
             verification_outcome: InvariantStatus::BrokenConstraint,
             session_eta: 0.15,
+            ..Default::default()
         });
 
         let mut mobile_graph = IntentExecutionGraph::with_arena(
@@ -901,6 +939,7 @@ mod tests {
             leaf_churn: 5.0,
             verification_outcome: InvariantStatus::BrokenConstraint,
             session_eta: 0.12,
+            ..Default::default()
         });
 
         let mut cluster = IntentExecutionGraph::with_arena(
@@ -971,6 +1010,7 @@ mod tests {
             leaf_churn: 60.0,
             verification_outcome: InvariantStatus::UnverifiedChurn,
             session_eta: 0.25,
+            ..Default::default()
         });
 
         let mut infra_block = IntentExecutionGraph::with_arena(
@@ -990,6 +1030,9 @@ mod tests {
                     linked_artifact_ids: vec!["art_slo_cfg".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.50,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_intents: vec![IntentNode {
                     intent_id: "intent_slo_guard".into(),
@@ -1020,6 +1063,7 @@ mod tests {
             leaf_churn: 10.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.85,
+            ..Default::default()
         });
 
         let mut core_sprint_2 = core_sprint_1.clone();
@@ -1032,6 +1076,7 @@ mod tests {
             leaf_churn: 55.0,
             verification_outcome: InvariantStatus::UnverifiedChurn,
             session_eta: 0.22,
+            ..Default::default()
         });
 
         let mut env_graph = IntentExecutionGraph::with_arena(
@@ -1182,6 +1227,9 @@ mod tests {
                     linked_artifact_ids: vec!["art_api_contract".into(), "art_cursor_impl".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
+                    ..Default::default()
                 }],
                 upserted_intents: vec![IntentNode {
                     intent_id: "intent_cursor".into(),
@@ -1229,6 +1277,7 @@ mod tests {
             leaf_churn: 22.0,
             verification_outcome: InvariantStatus::UnverifiedChurn,
             session_eta: 0.30,
+            ..Default::default()
         });
 
         // L1: Repository ingests L0 Session preserving exact file-level leaf artifacts

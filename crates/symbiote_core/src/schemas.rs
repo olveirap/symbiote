@@ -465,6 +465,107 @@ pub struct ProjectScopeNode {
     pub upstream_contract_dependencies: Vec<String>,
 }
 
+/// Hierarchical scope tier for a [`ThesisNode`] baseline invariant.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
+pub enum BaselineScope {
+    /// Company-wide engineering contract or policy invariant.
+    Company,
+    /// Repository or project-level architectural baseline.
+    Project,
+    /// Component or module-level invariant.
+    #[default]
+    Component,
+    /// Local session-scoped working hypothesis.
+    Session,
+}
+
+/// Severity classification of baseline alignment drift against inherited invariants.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
+pub enum BaselineViolationLevel {
+    /// No violation detected; delta aligns with baseline.
+    #[default]
+    None,
+    /// Local variance within a component or session scope.
+    LocalVariance,
+    /// Mutation conflicts with a `BaselineScope::Company` thesis invariant.
+    CompanyViolation,
+    /// Mutation triggers an upstream contract ripple across scopes.
+    UpstreamRipple,
+}
+
+/// Disposable latent projection alignment energy computed outside canonical graph state.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AlignmentEnergy {
+    pub node_id: String,
+    pub model_version: String,
+    /// Alignment to pinned Repo + Company baseline in [0.0, 1.0].
+    pub alignment_score: f32,
+    /// Structural stability in [0.0, 1.0] (0.0 = boundary/contract mutation, 1.0 = internal leaf edit).
+    pub boundary_stability: f32,
+    pub drift_vector_label: String,
+    pub violation_level: BaselineViolationLevel,
+}
+
+/// Lifecycle state of a [`ThesisNode`] across multi-session coalescing.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ThesisLifecycle {
+    /// Emitted when >= 2 verified sessions share an artifact cluster; awaiting adjudication.
+    Provisional,
+    /// Accepted/crystallized component theory invariant.
+    #[default]
+    Crystallized,
+    /// Replaced by a newer thesis revision or split contract.
+    Superseded,
+}
+
+/// Candidate theory emitted when multiple verified sessions touch the same artifact cluster.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ThesisCoalescingCandidate {
+    pub thesis_id: String,
+    pub scope_id: String,
+    pub proposed_statement: String,
+    #[serde(default)]
+    pub linked_artifact_ids: Vec<String>,
+    #[serde(default)]
+    pub supporting_session_ids: Vec<String>,
+    pub delta_eta_trend: f32,
+    #[serde(default)]
+    pub receipt_hashes: Vec<String>,
+}
+
+/// Side-by-side opposing trajectory slices mutating the same artifact (`OscillatingConflict`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct OscillatingConflictPair {
+    pub artifact_id: String,
+    pub left_session_id: String,
+    pub left_intent_id: String,
+    pub left_churn: f32,
+    pub right_session_id: String,
+    pub right_intent_id: String,
+    pub right_churn: f32,
+}
+
+/// Downstream scope or arena impacted by an upstream `BoundaryContract` change (`BoundaryShockwave`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct BoundaryRippleItem {
+    pub upstream_scope_id: String,
+    pub downstream_scope_id: String,
+    pub affected_artifact_id: String,
+    pub summary: String,
+    #[serde(default)]
+    pub pending_review: bool,
+    #[serde(default)]
+    pub acknowledged: bool,
+}
+
+fn default_revision_one() -> u32 {
+    1
+}
+
 /// Layer 4 of Intent-Execution Graph $C$: Shared component theory or behavioral invariant (`mod-06-exocortex-manifold`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ThesisNode {
@@ -479,6 +580,20 @@ pub struct ThesisNode {
     pub contradiction_count: u32,
     #[serde(default = "default_initial_theta")]
     pub crystallization_score: f32,
+    #[serde(default)]
+    pub baseline_scope: BaselineScope,
+    #[serde(default)]
+    pub inherits_from_thesis_id: Option<String>,
+    #[serde(default)]
+    pub lifecycle: ThesisLifecycle,
+    #[serde(default = "default_revision_one")]
+    pub revision: u32,
+    #[serde(default)]
+    pub supporting_session_ids: Vec<String>,
+    #[serde(default)]
+    pub verification_receipt_hashes: Vec<String>,
+    #[serde(default)]
+    pub previous_statements: Vec<String>,
 }
 
 impl Default for ThesisNode {
@@ -491,6 +606,13 @@ impl Default for ThesisNode {
             linked_artifact_ids: Vec::new(),
             contradiction_count: 0,
             crystallization_score: default_initial_theta(),
+            baseline_scope: BaselineScope::default(),
+            inherits_from_thesis_id: None,
+            lifecycle: ThesisLifecycle::default(),
+            revision: default_revision_one(),
+            supporting_session_ids: Vec::new(),
+            verification_receipt_hashes: Vec::new(),
+            previous_statements: Vec::new(),
         }
     }
 }
@@ -511,6 +633,10 @@ pub struct SessionTrajectoryDelta {
     pub verification_outcome: InvariantStatus,
     #[serde(default = "default_half_eta")]
     pub session_eta: f32,
+    #[serde(default)]
+    pub verification_receipt_hashes: Vec<String>,
+    #[serde(default = "default_convergence_ratio")]
+    pub weighted_trust_tau: f32,
 }
 
 impl Default for SessionTrajectoryDelta {
@@ -524,6 +650,8 @@ impl Default for SessionTrajectoryDelta {
             leaf_churn: 0.0,
             verification_outcome: InvariantStatus::default(),
             session_eta: default_half_eta(),
+            verification_receipt_hashes: Vec::new(),
+            weighted_trust_tau: default_convergence_ratio(),
         }
     }
 }
@@ -986,6 +1114,8 @@ pub struct IntentExecutionGraph {
     pub trajectory_history: Vec<SessionTrajectoryDelta>,
     #[serde(default)]
     pub thesis_reconciled_at: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub ripple_states: BTreeMap<String, (bool, bool)>,
 }
 
 impl Default for IntentExecutionGraph {
@@ -1003,6 +1133,7 @@ impl Default for IntentExecutionGraph {
             verifications: Vec::new(),
             trajectory_history: Vec::new(),
             thesis_reconciled_at: BTreeMap::new(),
+            ripple_states: BTreeMap::new(),
         }
     }
 }
@@ -1022,6 +1153,7 @@ impl IntentExecutionGraph {
             verifications: Vec::new(),
             trajectory_history: Vec::new(),
             thesis_reconciled_at: BTreeMap::new(),
+            ripple_states: BTreeMap::new(),
         }
     }
 
@@ -1256,6 +1388,8 @@ impl IntentExecutionGraph {
                 {
                     art.accumulated_churn = 0.0;
                     art.is_proof_satisfied = true;
+                    art.mean_convergence_eta = art.mean_convergence_eta.max(0.90);
+                    art.last_touched_at = art.last_touched_at.max(ts);
                 }
             }
         }
@@ -1716,6 +1850,241 @@ impl IntentExecutionGraph {
             }
         }
         None
+    }
+
+    /// Coalesces verified multi-session [`SessionTrajectoryDelta`] entries sharing an artifact
+    /// cluster into provisional [`ThesisNode`] candidates when `>= 2` distinct sessions agree.
+    pub fn coalesce_provisional_theses(&mut self, _now_utc: u64) -> Vec<ThesisCoalescingCandidate> {
+        let mut by_artifact: BTreeMap<String, Vec<&SessionTrajectoryDelta>> = BTreeMap::new();
+        for delta in &self.trajectory_history {
+            if delta.verification_outcome != InvariantStatus::Verified {
+                continue;
+            }
+            for art_id in &delta.touched_artifact_ids {
+                if !art_id.trim().is_empty() {
+                    by_artifact.entry(art_id.clone()).or_default().push(delta);
+                }
+            }
+        }
+
+        let mut emitted = Vec::new();
+        for (art_id, deltas) in by_artifact {
+            let mut session_ids: Vec<String> = Vec::new();
+            let mut receipt_hashes: Vec<String> = Vec::new();
+            let mut eta_sum = 0.0f32;
+            for d in &deltas {
+                if !d.session_id.is_empty() && !session_ids.contains(&d.session_id) {
+                    session_ids.push(d.session_id.clone());
+                }
+                for h in &d.verification_receipt_hashes {
+                    if !h.is_empty() && !receipt_hashes.contains(h) {
+                        receipt_hashes.push(h.clone());
+                    }
+                }
+                eta_sum += d.session_eta;
+            }
+            if session_ids.len() < 2 {
+                continue;
+            }
+            let already_crystallized = self.theses.iter().any(|t| {
+                t.lifecycle == ThesisLifecycle::Crystallized
+                    && t.linked_artifact_ids.iter().any(|id| id == &art_id)
+            });
+            if already_crystallized {
+                continue;
+            }
+            let mean_eta = eta_sum / deltas.len() as f32;
+            let first_eta = deltas.first().map(|d| d.session_eta).unwrap_or(mean_eta);
+            let last_eta = deltas.last().map(|d| d.session_eta).unwrap_or(mean_eta);
+            let delta_eta_trend = last_eta - first_eta;
+            let scope_id = self
+                .artifacts
+                .iter()
+                .find(|a| a.artifact_id == art_id)
+                .and_then(|a| a.scope_id.clone())
+                .unwrap_or_else(|| "default_scope".to_string());
+            let thesis_id = alloc::format!("thesis:provisional:{art_id}");
+            let proposed_statement = alloc::format!(
+                "Verified invariant for {art_id} across {} sessions (mean η={mean_eta:.2})",
+                session_ids.len()
+            );
+
+            if let Some(existing) = self.theses.iter_mut().find(|t| t.thesis_id == thesis_id) {
+                if existing.lifecycle == ThesisLifecycle::Provisional {
+                    existing.supporting_session_ids = session_ids.clone();
+                    existing.verification_receipt_hashes = receipt_hashes.clone();
+                    existing.statement = proposed_statement.clone();
+                }
+            } else {
+                self.theses.push(ThesisNode {
+                    thesis_id: thesis_id.clone(),
+                    scope_id: scope_id.clone(),
+                    statement: proposed_statement.clone(),
+                    linked_intent_ids: Vec::new(),
+                    linked_artifact_ids: alloc::vec![art_id.clone()],
+                    contradiction_count: 0,
+                    crystallization_score: 0.45,
+                    baseline_scope: BaselineScope::default(),
+                    inherits_from_thesis_id: None,
+                    lifecycle: ThesisLifecycle::Provisional,
+                    revision: 1,
+                    supporting_session_ids: session_ids.clone(),
+                    verification_receipt_hashes: receipt_hashes.clone(),
+                    previous_statements: Vec::new(),
+                });
+            }
+
+            emitted.push(ThesisCoalescingCandidate {
+                thesis_id,
+                scope_id,
+                proposed_statement,
+                linked_artifact_ids: alloc::vec![art_id],
+                supporting_session_ids: session_ids,
+                delta_eta_trend,
+                receipt_hashes,
+            });
+        }
+        emitted
+    }
+
+    /// Promotes a provisional [`ThesisNode`] to [`ThesisLifecycle::Crystallized`], optionally
+    /// updating its statement while preserving prior revisions.
+    pub fn accept_provisional_thesis(
+        &mut self,
+        thesis_id: &str,
+        edited_statement: Option<String>,
+        now_utc: u64,
+    ) -> bool {
+        let Some(thesis) = self.theses.iter_mut().find(|t| t.thesis_id == thesis_id) else {
+            return false;
+        };
+        if let Some(new_stmt) = edited_statement {
+            let trimmed = new_stmt.trim();
+            if !trimmed.is_empty() && trimmed != thesis.statement {
+                thesis.previous_statements.push(thesis.statement.clone());
+                thesis.statement = trimmed.to_string();
+                thesis.revision = thesis.revision.saturating_add(1);
+            }
+        }
+        thesis.lifecycle = ThesisLifecycle::Crystallized;
+        thesis.contradiction_count = 0;
+        if thesis.crystallization_score < 0.80 {
+            thesis.crystallization_score = 0.80;
+        }
+        self.thesis_reconciled_at
+            .insert(thesis.thesis_id.clone(), now_utc);
+        true
+    }
+
+    /// Discards a provisional [`ThesisNode`]; refuses to remove crystallized theses.
+    pub fn discard_provisional_thesis(&mut self, thesis_id: &str) -> bool {
+        let Some(pos) = self
+            .theses
+            .iter()
+            .position(|t| t.thesis_id == thesis_id && t.lifecycle == ThesisLifecycle::Provisional)
+        else {
+            return false;
+        };
+        self.theses.remove(pos);
+        true
+    }
+
+    /// Emits side-by-side opposing [`OscillatingConflictPair`] slices when intents alternate
+    /// on the same artifact (`A -> B -> A`).
+    pub fn detect_oscillating_conflict_pairs(&self) -> Vec<OscillatingConflictPair> {
+        let mut pairs = Vec::new();
+        for art in &self.artifacts {
+            let touches: Vec<&SessionTrajectoryDelta> = self
+                .trajectory_history
+                .iter()
+                .filter(|s| {
+                    !s.active_intent_id.is_empty()
+                        && s.touched_artifact_ids.contains(&art.artifact_id)
+                })
+                .collect();
+            if touches.len() < 3 {
+                continue;
+            }
+            for w in touches.windows(3) {
+                if w[0].active_intent_id == w[2].active_intent_id
+                    && w[0].active_intent_id != w[1].active_intent_id
+                {
+                    pairs.push(OscillatingConflictPair {
+                        artifact_id: art.artifact_id.clone(),
+                        left_session_id: w[0].session_id.clone(),
+                        left_intent_id: w[0].active_intent_id.clone(),
+                        left_churn: w[0].boundary_churn + w[0].leaf_churn,
+                        right_session_id: w[1].session_id.clone(),
+                        right_intent_id: w[1].active_intent_id.clone(),
+                        right_churn: w[1].boundary_churn + w[1].leaf_churn,
+                    });
+                    break;
+                }
+            }
+        }
+        pairs
+    }
+
+    /// Computes downstream [`BoundaryRippleItem`] entries impacted by upstream
+    /// `BoundaryContract` artifacts with unverified churn or broken verifications.
+    pub fn compute_boundary_ripple_queue(&self) -> Vec<BoundaryRippleItem> {
+        let mut items = Vec::new();
+        for art in &self.artifacts {
+            if art.role != ArtifactRole::BoundaryContract {
+                continue;
+            }
+            let Some(ref upstream_scope) = art.scope_id else {
+                continue;
+            };
+            let has_broken_ver = self.verifications.iter().any(|v| {
+                v.linked_artifact_id == art.artifact_id && v.status != VerificationStatus::Passing
+            });
+            if art.accumulated_churn <= 0.0 && !has_broken_ver {
+                continue;
+            }
+            for scope in &self.scopes {
+                if scope.scope_id == *upstream_scope {
+                    continue;
+                }
+                if scope
+                    .upstream_contract_dependencies
+                    .iter()
+                    .any(|dep| dep == upstream_scope || dep == &art.artifact_id)
+                {
+                    let (pending_review, acknowledged) = self
+                        .ripple_states
+                        .get(&scope.scope_id)
+                        .copied()
+                        .unwrap_or((false, false));
+                    items.push(BoundaryRippleItem {
+                        upstream_scope_id: upstream_scope.clone(),
+                        downstream_scope_id: scope.scope_id.clone(),
+                        affected_artifact_id: art.artifact_id.clone(),
+                        summary: alloc::format!(
+                            "Ripple: {} changed (upstream contract {})",
+                            scope.scope_id,
+                            art.label
+                        ),
+                        pending_review,
+                        acknowledged,
+                    });
+                }
+            }
+        }
+        items
+    }
+
+    /// Updates persisted review/acknowledgment state for a downstream ripple scope.
+    pub fn update_ripple_state(
+        &mut self,
+        downstream_scope_id: &str,
+        pending_review: bool,
+        acknowledged: bool,
+    ) {
+        self.ripple_states.insert(
+            downstream_scope_id.to_string(),
+            (pending_review, acknowledged),
+        );
     }
 
     fn detect_oscillating_conflict(
@@ -2439,6 +2808,13 @@ impl IntentExecutionGraph {
                 ],
                 contradiction_count: t.contradiction_count,
                 crystallization_score: t.crystallization_score.clamp(0.0, 1.0),
+                baseline_scope: BaselineScope::Project,
+                inherits_from_thesis_id: None,
+                lifecycle: t.lifecycle,
+                revision: t.revision,
+                supporting_session_ids: t.supporting_session_ids.clone(),
+                verification_receipt_hashes: t.verification_receipt_hashes.clone(),
+                previous_statements: t.previous_statements.clone(),
             })
             .collect();
 
@@ -2560,6 +2936,8 @@ impl IntentExecutionGraph {
                 },
                 verification_outcome,
                 session_eta: summary.mean_convergence_eta,
+                verification_receipt_hashes: Vec::new(),
+                weighted_trust_tau: 1.0,
             });
 
             for (tid, score, contradictions) in theses_to_preserve {

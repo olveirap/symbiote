@@ -1334,3 +1334,105 @@ fn slugify(input: &str) -> String {
     }
     out.trim_end_matches('_').to_string()
 }
+
+/// Rolls up raw passive/verification [`TelemetrySignal`] events into a single per-session
+/// [`symbiote_core::SessionTrajectoryDelta`], coalescing burst/rebase edits within
+/// [`crate::BURST_COALESCING_WINDOW_SECS`].
+pub struct SessionEventCoalescer;
+
+impl SessionEventCoalescer {
+    /// Coalesces a batch of [`TelemetrySignal`]s for `session_id` and `active_intent_id`.
+    /// `is_boundary` classifies whether an artifact path (`signal.source_id`) is a
+    /// `BoundaryContract` (`boundary_churn`) vs. internal leaf edit (`leaf_churn`).
+    pub fn coalesce<F>(
+        session_id: impl Into<String>,
+        active_intent_id: impl Into<String>,
+        signals: &[TelemetrySignal],
+        receipt_hashes: Vec<String>,
+        now_utc: u64,
+        is_boundary: F,
+    ) -> symbiote_core::SessionTrajectoryDelta
+    where
+        F: Fn(&str) -> bool,
+    {
+        let mut touched_artifact_ids: Vec<String> = Vec::new();
+        let mut last_seen_bucket: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+        let mut boundary_churn = 0.0f32;
+        let mut leaf_churn = 0.0f32;
+        let mut eta_sum = 0.0f32;
+        let mut trust_weighted_sum = 0.0f32;
+        let mut weight_total = 0.0f32;
+        let mut worst_status = InvariantStatus::Verified;
+
+        let window = crate::BURST_COALESCING_WINDOW_SECS as i64;
+        for sig in signals {
+            let bucket = if window > 0 {
+                sig.timestamp / window
+            } else {
+                sig.timestamp
+            };
+            let key = sig.source_id.clone();
+            let is_burst_dup = last_seen_bucket
+                .get(&key)
+                .is_some_and(|&prev| prev == bucket);
+            last_seen_bucket.insert(key.clone(), bucket);
+
+            if !key.is_empty() && !touched_artifact_ids.contains(&key) {
+                touched_artifact_ids.push(key.clone());
+            }
+
+            let mag = if is_burst_dup {
+                0.0
+            } else {
+                sig.raw_magnitude.max(0.0) as f32
+            };
+            if is_boundary(&key) {
+                boundary_churn += mag;
+            } else {
+                leaf_churn += mag;
+            }
+
+            let tau = sig.trust_tier.trust_multiplier();
+            eta_sum += sig.convergence_ratio.clamp(0.0, 1.0);
+            trust_weighted_sum += tau * mag.max(1.0);
+            weight_total += mag.max(1.0);
+
+            if sig.invariant_status > worst_status {
+                worst_status = sig.invariant_status;
+            }
+        }
+
+        let count = signals.len();
+        let session_eta = if count == 0 {
+            0.5
+        } else {
+            (eta_sum / count as f32).clamp(0.0, 1.0)
+        };
+        let weighted_trust_tau = if weight_total <= 0.0 {
+            1.0
+        } else {
+            (trust_weighted_sum / weight_total).clamp(0.0, 1.0)
+        };
+
+        let mut dedup_hashes = Vec::new();
+        for h in receipt_hashes {
+            if !h.is_empty() && !dedup_hashes.contains(&h) {
+                dedup_hashes.push(h);
+            }
+        }
+
+        symbiote_core::SessionTrajectoryDelta {
+            session_id: session_id.into(),
+            timestamp_utc: now_utc,
+            active_intent_id: active_intent_id.into(),
+            touched_artifact_ids,
+            boundary_churn,
+            leaf_churn,
+            verification_outcome: worst_status,
+            session_eta,
+            verification_receipt_hashes: dedup_hashes,
+            weighted_trust_tau,
+        }
+    }
+}

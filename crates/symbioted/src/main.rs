@@ -1,3 +1,7 @@
+mod feedback;
+mod theory_views;
+mod tui;
+
 use mod_exocortex::{
     commit_graph_delta, execute_shim, install_path_shims, load_project_graph_bin,
     save_project_graph_bin, ActionKind, ActionVerdict, ActorActionProposal, ClearanceGate,
@@ -11,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use symbiote_core::{
     uuid::Uuid, ArenaScope, ArtifactNode, ArtifactRole, DomainId, GraphDelta, IntentExecutionGraph,
-    IntentLifecycleState, InvariantStatus, SessionTrajectoryDelta, VerificationStatus,
+    IntentLifecycleState, IntentNode, InvariantStatus, ProjectScopeNode, SessionTrajectoryDelta,
+    VerificationStatus, MAX_TRAJECTORY_HISTORY,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +44,10 @@ enum Command {
     RecoverLocks {
         workspace: Option<PathBuf>,
     },
+    Seed {
+        workspace: Option<PathBuf>,
+        source: PathBuf,
+    },
     InstallShims {
         workspace: Option<PathBuf>,
         shim_dir: Option<PathBuf>,
@@ -53,6 +62,20 @@ enum Command {
     Watch {
         workspace: Option<PathBuf>,
         duration_ms: Option<u64>,
+    },
+    Feedback {
+        workspace: Option<PathBuf>,
+        options: feedback::FeedbackOptions,
+    },
+    ServeIpc {
+        workspace: Option<PathBuf>,
+        endpoint: Option<String>,
+    },
+    Tui {
+        workspace: Option<PathBuf>,
+        endpoint: Option<String>,
+        quiet: bool,
+        once: bool,
     },
 }
 
@@ -96,9 +119,13 @@ fn help_text() -> String {
         "  symbioted mcp-stdio [--workspace <path>]\n",
         "  symbioted hook <session-start|pre-invocation|pre-tool-use|post-tool-use> [--workspace <path>]\n",
         "  symbioted recover-locks [--workspace <path>]\n",
+        "  symbioted seed [--workspace <path>] --source <seed_timeline.json>\n",
         "  symbioted install-shims [--workspace <path>] [--shim-dir <path>] [--commands <csv>]\n",
         "  symbioted shim <command> [--workspace <path>] [--shim-dir <path>] -- [args...]\n",
         "  symbioted watch [--workspace <path>] [--duration-ms <ms>]\n",
+        "  symbioted feedback [--workspace <path>] [--title <text>] [--summary <text>] [--error <text>] [--repo <owner/name>] [--dry-run] [--yes]\n",
+        "  symbioted serve-ipc [--workspace <path>] [--endpoint <name>]\n",
+        "  symbioted tui [--workspace <path>] [--endpoint <name>] [--quiet] [--once]\n",
         "  symbioted --version | --help\n"
     )
     .to_string()
@@ -127,13 +154,159 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         "recover-locks" => Ok(Command::RecoverLocks {
             workspace: parse_workspace_flag(&args[1..])?,
         }),
+        "seed" => parse_seed_args(&args[1..]),
         "install-shims" => parse_install_shims_args(&args[1..]),
         "shim" => parse_shim_args(&args[1..]),
         "watch" => parse_watch_args(&args[1..]),
+        "feedback" => parse_feedback_args(&args[1..]),
+        "serve-ipc" => parse_serve_ipc_args(&args[1..]),
+        "tui" => parse_tui_args(&args[1..]),
         other => Err(format!(
             "Unknown subcommand '{other}'. Run 'symbioted --help'."
         )),
     }
+}
+
+fn parse_feedback_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut title = None;
+    let mut summary = None;
+    let mut error = None;
+    let mut repo = feedback::DEFAULT_FEEDBACK_REPO.to_string();
+    let mut dry_run = false;
+    let mut yes = false;
+    let mut i = 0;
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--title" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--title'".to_string())?;
+                title = Some(val.clone());
+                i += 2;
+            }
+            "--summary" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--summary'".to_string())?;
+                summary = Some(val.clone());
+                i += 2;
+            }
+            "--error" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected text after '--error'".to_string())?;
+                error = Some(val.clone());
+                i += 2;
+            }
+            "--repo" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected owner/name after '--repo'".to_string())?;
+                repo = val.clone();
+                i += 2;
+            }
+            "--dry-run" => {
+                dry_run = true;
+                i += 1;
+            }
+            "--yes" | "-y" => {
+                yes = true;
+                i += 1;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for feedback")),
+        }
+    }
+
+    Ok(Command::Feedback {
+        workspace,
+        options: feedback::FeedbackOptions {
+            title,
+            summary,
+            error,
+            repo,
+            dry_run,
+            yes,
+        },
+    })
+}
+
+fn parse_serve_ipc_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut endpoint = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--endpoint" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected name after '--endpoint'".to_string())?;
+                endpoint = Some(val.clone());
+                i += 2;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for serve-ipc")),
+        }
+    }
+    Ok(Command::ServeIpc {
+        workspace,
+        endpoint,
+    })
+}
+
+fn parse_tui_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut endpoint = None;
+    let mut quiet = false;
+    let mut once = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--endpoint" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Expected name after '--endpoint'".to_string())?;
+                endpoint = Some(val.clone());
+                i += 2;
+            }
+            "--quiet" => {
+                quiet = true;
+                i += 1;
+            }
+            "--once" => {
+                once = true;
+                i += 1;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for tui")),
+        }
+    }
+    Ok(Command::Tui {
+        workspace,
+        endpoint,
+        quiet,
+        once,
+    })
 }
 
 fn parse_install_shims_args(args: &[String]) -> Result<Command, String> {
@@ -359,6 +532,36 @@ fn parse_inspect_args(args: &[String]) -> Result<Command, String> {
     Ok(Command::Inspect { workspace, json })
 }
 
+fn parse_seed_args(args: &[String]) -> Result<Command, String> {
+    let mut workspace = None;
+    let mut source = None;
+    let mut i = 0;
+
+    while i < args.len() {
+        match args[i].as_str() {
+            "--workspace" | "-w" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                workspace = Some(PathBuf::from(val));
+                i += 2;
+            }
+            "--source" | "-s" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| format!("Expected path after '{}'", args[i]))?;
+                source = Some(PathBuf::from(val));
+                i += 2;
+            }
+            other => return Err(format!("Unexpected argument '{other}' for 'seed'")),
+        }
+    }
+
+    let source =
+        source.ok_or_else(|| "Missing required '--source <path>' for 'seed'".to_string())?;
+    Ok(Command::Seed { workspace, source })
+}
+
 fn resolve_workspace_root(explicit: Option<&Path>, payload_cwd: Option<&str>) -> PathBuf {
     if let Some(p) = explicit {
         return p.to_path_buf();
@@ -369,9 +572,77 @@ fn resolve_workspace_root(explicit: Option<&Path>, payload_cwd: Option<&str>) ->
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// Resolves a Git worktree back to its parent repository root so all worktrees share a single
+/// `.symbiote/` directory (and discover the parent repository's L2 `Project` ancestor).
+fn resolve_symbiote_root(workspace: &Path) -> PathBuf {
+    let dot_git = workspace.join(".git");
+    if !dot_git.is_file() {
+        return workspace.to_path_buf();
+    }
+    let Ok(contents) = std::fs::read_to_string(&dot_git) else {
+        return workspace.to_path_buf();
+    };
+    let Some(raw_gitdir) = contents
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return workspace.to_path_buf();
+    };
+
+    let gitdir_path = PathBuf::from(raw_gitdir);
+    let resolved_gitdir = if gitdir_path.is_absolute() {
+        gitdir_path
+    } else {
+        workspace.join(gitdir_path)
+    };
+
+    // Standard Git worktree layout: <main_repo>/.git/worktrees/<name>
+    // Also honor an explicit <gitdir>/commondir file when present.
+    let commondir_file = resolved_gitdir.join("commondir");
+    if commondir_file.is_file() {
+        if let Ok(raw_common) = std::fs::read_to_string(&commondir_file) {
+            let trimmed = raw_common.trim();
+            if !trimmed.is_empty() {
+                let common_path = PathBuf::from(trimmed);
+                let common_dir = if common_path.is_absolute() {
+                    common_path
+                } else {
+                    resolved_gitdir.join(common_path)
+                };
+                let normalized = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
+                if normalized.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                    if let Some(repo_root) = normalized.parent() {
+                        if repo_root.is_dir() {
+                            return repo_root.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(worktrees_dir) = resolved_gitdir.parent() {
+        if worktrees_dir.file_name().and_then(|n| n.to_str()) == Some("worktrees") {
+            if let Some(git_dir) = worktrees_dir.parent() {
+                if git_dir.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                    if let Some(repo_root) = git_dir.parent() {
+                        if repo_root.is_dir() {
+                            return repo_root.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    workspace.to_path_buf()
+}
+
 fn default_arena_id(workspace: &Path) -> String {
-    workspace
-        .file_name()
+    let root = resolve_symbiote_root(workspace);
+    root.file_name()
         .and_then(|n| n.to_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -380,7 +651,7 @@ fn default_arena_id(workspace: &Path) -> String {
 }
 
 fn graph_paths(workspace: &Path) -> (PathBuf, PathBuf) {
-    let symbiote_dir = workspace.join(".symbiote");
+    let symbiote_dir = resolve_symbiote_root(workspace).join(".symbiote");
     (
         symbiote_dir.join("project_graph.bin"),
         symbiote_dir.join("active_lens.md"),
@@ -413,7 +684,8 @@ fn build_host_and_tick(
         config.default_churn_budget = graph.churn_threshold;
     }
     let mut host = ExocortexHost::new(config, driver);
-    let _ = host.federation.discover_hierarchy(workspace);
+    let symbiote_root = resolve_symbiote_root(workspace);
+    let _ = host.federation.discover_hierarchy(&symbiote_root);
     let report = host.federation.synchronize_and_evaluate();
     let (directive, _) = host
         .tick_and_realize(now_utc, graph, graph.mean_convergence_eta(), None)
@@ -435,12 +707,14 @@ fn run_init(
         .map(ToString::to_string)
         .unwrap_or_else(|| default_arena_id(&ws));
 
+    let symbiote_root = resolve_symbiote_root(&ws);
     let target_path = if scope == ArenaScope::Session {
-        ws.join(".symbiote")
+        symbiote_root
+            .join(".symbiote")
             .join("sessions")
             .join(format!("{resolved_id}.bin"))
     } else {
-        ws.join(".symbiote").join("project_graph.bin")
+        symbiote_root.join(".symbiote").join("project_graph.bin")
     };
 
     let mut graph = if target_path.is_file() {
@@ -471,7 +745,12 @@ fn run_init(
     save_project_graph_bin(&graph, &target_path).map_err(|e| e.to_string())?;
 
     let (_, lens_path) = graph_paths(&ws);
-    if scope != ArenaScope::Session || !ws.join(".symbiote").join("project_graph.bin").exists() {
+    if scope != ArenaScope::Session
+        || !symbiote_root
+            .join(".symbiote")
+            .join("project_graph.bin")
+            .exists()
+    {
         let (_, _, _) = build_host_and_tick(&ws, &graph, now_unix_seconds())?;
     }
 
@@ -481,6 +760,241 @@ fn run_init(
         "scope": scope.as_str(),
         "parent_arena_id": graph.parent_arena_id,
         "graph_path": target_path.display().to_string(),
+        "active_lens_path": lens_path.display().to_string(),
+    });
+    serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())
+}
+
+fn slugify_seed_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_underscore = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    let trimmed = out.trim_end_matches('_');
+    if trimmed.is_empty() {
+        "untitled".to_string()
+    } else {
+        trimmed.chars().take(64).collect()
+    }
+}
+
+fn domain_from_scope_hint(scope: &str) -> DomainId {
+    match scope {
+        "mod_exocortex" | "repo_architecture" => DomainId::Architecture,
+        "ci_and_verification" => DomainId::Verification,
+        "mod_sensory_ingest" | "symbiote_cartridges" | "symbiote_companion" => {
+            DomainId::Implementation
+        }
+        _ => DomainId::Research,
+    }
+}
+
+/// Parses ISO-8601 UTC timestamps (`YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DD HH:MM:SS`).
+fn parse_iso8601_utc(raw: &str) -> Option<u64> {
+    let s = raw.trim().trim_end_matches('Z').replace('T', " ");
+    let mut parts = s.split(' ');
+    let date = parts.next()?;
+    let time = parts.next().unwrap_or("00:00:00");
+    let mut d = date.split('-');
+    let year: i64 = d.next()?.parse().ok()?;
+    let month: u32 = d.next()?.parse().ok()?;
+    let day: u32 = d.next()?.parse().ok()?;
+    let mut t = time.split(':');
+    let hour: u64 = t.next()?.parse().ok()?;
+    let min: u64 = t.next()?.parse().ok()?;
+    let sec: u64 = t.next().unwrap_or("0").parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    // Howard Hinnant's civil-from-days inverse (days since 1970-01-01).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400) as u64;
+    let m = u64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + u64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe as i64 - 719_468;
+    if days < 0 {
+        return None;
+    }
+    Some(days as u64 * 86_400 + hour * 3_600 + min * 60 + sec)
+}
+
+fn run_seed(workspace: Option<&Path>, source: &Path) -> Result<String, String> {
+    let ws = resolve_workspace_root(workspace, None);
+    let raw = std::fs::read_to_string(source)
+        .map_err(|e| format!("Failed to read seed timeline '{}': {e}", source.display()))?;
+    let payload: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid seed timeline JSON '{}': {e}", source.display()))?;
+
+    let (graph_path, lens_path) = graph_paths(&ws);
+    let mut graph = load_or_create_workspace_graph(&ws);
+    let now = now_unix_seconds();
+
+    let mut existing_scopes: BTreeSet<String> =
+        graph.scopes.iter().map(|s| s.scope_id.clone()).collect();
+    let mut scopes_upserted = 0usize;
+    let mut intents_upserted = 0usize;
+    let mut chat_intent_map: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
+
+    if let Some(chats) = payload.get("chats").and_then(Value::as_array) {
+        for chat in chats {
+            let title = chat
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled Chat");
+            let scope_hint = chat
+                .get("scope_hint")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("general");
+            if existing_scopes.insert(scope_hint.to_string()) {
+                graph.scopes.push(ProjectScopeNode {
+                    scope_id: scope_hint.to_string(),
+                    upstream_contract_dependencies: Vec::new(),
+                });
+                scopes_upserted += 1;
+            }
+
+            let intent_id = format!("seed:{}", slugify_seed_id(title));
+            chat_intent_map.insert(title.to_string(), intent_id.clone());
+            let inferred_at = chat
+                .get("first_timestamp")
+                .and_then(Value::as_str)
+                .and_then(parse_iso8601_utc)
+                .unwrap_or(now);
+            let mention_count = chat
+                .get("turn_count")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .clamp(1, 255) as u8;
+
+            if let Some(existing) = graph.intents.iter_mut().find(|n| n.intent_id == intent_id) {
+                existing.label = title.to_string();
+                existing.domain_slot = domain_from_scope_hint(scope_hint);
+                if matches!(
+                    existing.lifecycle_state,
+                    IntentLifecycleState::Candidate { .. }
+                ) {
+                    existing.lifecycle_state = IntentLifecycleState::Candidate {
+                        inferred_at_utc: inferred_at,
+                        mention_count,
+                    };
+                }
+            } else {
+                graph.intents.push(IntentNode {
+                    intent_id,
+                    label: title.to_string(),
+                    domain_slot: domain_from_scope_hint(scope_hint),
+                    deadline_window_active: false,
+                    lifecycle_state: IntentLifecycleState::Candidate {
+                        inferred_at_utc: inferred_at,
+                        mention_count,
+                    },
+                    verified_proof_hashes: BTreeSet::new(),
+                    is_proof_satisfied: false,
+                });
+                intents_upserted += 1;
+            }
+        }
+    }
+
+    let default_trust = payload
+        .get("default_trust_weight")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.50) as f32;
+
+    let mut existing_sessions: BTreeSet<String> = graph
+        .trajectory_history
+        .iter()
+        .map(|d| d.session_id.clone())
+        .collect();
+    let mut new_deltas = Vec::new();
+    let mut events_replayed = 0usize;
+
+    if let Some(events) = payload.get("events").and_then(Value::as_array) {
+        for ev in events {
+            let ev_id = ev
+                .get("event_id")
+                .and_then(Value::as_str)
+                .unwrap_or("event");
+            let session_id = format!("seed:{ev_id}");
+            if existing_sessions.contains(&session_id) {
+                continue;
+            }
+            let source_chat = ev
+                .get("source_chat")
+                .and_then(Value::as_str)
+                .unwrap_or("Untitled Chat");
+            let scope_hint = ev
+                .get("scope_hint")
+                .and_then(Value::as_str)
+                .unwrap_or("general");
+            let active_intent_id = chat_intent_map
+                .get(source_chat)
+                .cloned()
+                .unwrap_or_else(|| format!("seed:{}", slugify_seed_id(source_chat)));
+            let ts = ev
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .and_then(parse_iso8601_utc)
+                .unwrap_or(now);
+            let trust = ev
+                .get("trust_weight")
+                .and_then(Value::as_f64)
+                .map(|v| v as f32)
+                .unwrap_or(default_trust)
+                .clamp(0.0, 1.0);
+
+            existing_sessions.insert(session_id.clone());
+            new_deltas.push(SessionTrajectoryDelta {
+                session_id,
+                timestamp_utc: ts,
+                active_intent_id,
+                touched_artifact_ids: vec![format!("seed_scope:{scope_hint}")],
+                boundary_churn: 0.0,
+                leaf_churn: 0.0,
+                verification_outcome: InvariantStatus::UnverifiedChurn,
+                session_eta: trust,
+                ..Default::default()
+            });
+            events_replayed += 1;
+        }
+    }
+
+    graph.trajectory_history.extend(new_deltas);
+    graph
+        .trajectory_history
+        .sort_by_key(|d| (d.timestamp_utc, d.session_id.clone()));
+    if graph.trajectory_history.len() > MAX_TRAJECTORY_HISTORY {
+        let drop_count = graph.trajectory_history.len() - MAX_TRAJECTORY_HISTORY;
+        graph.trajectory_history.drain(0..drop_count);
+    }
+
+    save_project_graph_bin(&graph, &graph_path).map_err(|e| e.to_string())?;
+    let (_, _, _) = build_host_and_tick(&ws, &graph, now)?;
+
+    let summary = json!({
+        "status": "seeded",
+        "arena_id": graph.resolved_arena_id(),
+        "scope": graph.arena_scope.as_str(),
+        "source": source.display().to_string(),
+        "scopes_upserted": scopes_upserted,
+        "intents_upserted": intents_upserted,
+        "events_replayed": events_replayed,
+        "events_retained": graph.trajectory_history.len(),
+        "graph_path": graph_path.display().to_string(),
         "active_lens_path": lens_path.display().to_string(),
     });
     serde_json::to_string_pretty(&summary).map_err(|e| e.to_string())
@@ -818,6 +1332,7 @@ fn apply_post_tool_observation(
                     leaf_churn: if is_boundary { 0.0 } else { delta_churn },
                     verification_outcome: InvariantStatus::UnverifiedChurn,
                     session_eta: next_eta,
+                    ..Default::default()
                 });
                 return true;
             }
@@ -864,6 +1379,7 @@ fn apply_post_tool_observation(
                     InvariantStatus::Verified
                 },
                 session_eta: if failed { 0.25 } else { 0.90 },
+                ..Default::default()
             });
             true
         }
@@ -1044,6 +1560,11 @@ fn run_cli(args: &[String]) -> Result<i32, String> {
             println!("{out}");
             Ok(0)
         }
+        Command::Seed { workspace, source } => {
+            let out = run_seed(workspace.as_deref(), &source)?;
+            println!("{out}");
+            Ok(0)
+        }
         Command::InstallShims {
             workspace,
             shim_dir,
@@ -1115,6 +1636,32 @@ fn run_cli(args: &[String]) -> Result<i32, String> {
                 }
             }
             let _ = mod_exocortex::recover_or_release_all_locks(&ws);
+            Ok(0)
+        }
+        Command::Feedback { workspace, options } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            feedback::run_feedback_interactive(&ws, &options)
+        }
+        Command::ServeIpc {
+            workspace,
+            endpoint,
+        } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            let ep = endpoint.unwrap_or_else(|| mod_exocortex::default_ipc_endpoint(&ws));
+            let mut server =
+                mod_exocortex::IpcServer::bind(ep, ws).map_err(|e| format!("{e:?}"))?;
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            server.serve_until(stop).map_err(|e| format!("{e:?}"))?;
+            Ok(0)
+        }
+        Command::Tui {
+            workspace,
+            endpoint,
+            quiet,
+            once,
+        } => {
+            let ws = resolve_workspace_root(workspace.as_deref(), None);
+            tui::run_tui(ws, endpoint, quiet, once)?;
             Ok(0)
         }
     }
@@ -1389,5 +1936,147 @@ mod tests {
         assert!(!mod_exocortex::is_file_readonly(&impl_file).unwrap());
 
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn cli_seed_replays_timeline_idempotently_and_preserves_trust_ceiling() {
+        let ws = temp_ws("seed_timeline");
+        run_init(
+            Some(&ws),
+            ArenaScope::Project,
+            None,
+            Some("symbiote-project"),
+            40.0,
+        )
+        .unwrap();
+
+        let seed_path = ws.join("seed_timeline.json");
+        let seed_json = json!({
+            "schema_version": "0.1.0",
+            "default_trust_weight": 0.50,
+            "chats": [
+                {
+                    "title": "Architecting a Symbiote Ingestion Module",
+                    "scope_hint": "mod_sensory_ingest",
+                    "first_timestamp": "2026-11-13T13:41:10Z",
+                    "turn_count": 2
+                }
+            ],
+            "events": [
+                {
+                    "event_id": "01_t02",
+                    "timestamp": "2026-11-14T10:00:00Z",
+                    "source_chat": "Architecting a Symbiote Ingestion Module",
+                    "scope_hint": "mod_sensory_ingest",
+                    "trust_weight": 0.50
+                },
+                {
+                    "event_id": "01_t01",
+                    "timestamp": "2026-11-13T13:41:10Z",
+                    "source_chat": "Architecting a Symbiote Ingestion Module",
+                    "scope_hint": "mod_sensory_ingest",
+                    "trust_weight": 0.50
+                }
+            ]
+        });
+        fs::write(
+            &seed_path,
+            serde_json::to_string_pretty(&seed_json).unwrap(),
+        )
+        .unwrap();
+
+        let parsed = parse_args(&[
+            "seed".to_string(),
+            "--workspace".to_string(),
+            ws.display().to_string(),
+            "--source".to_string(),
+            seed_path.display().to_string(),
+        ])
+        .unwrap();
+        assert!(matches!(parsed, Command::Seed { .. }));
+
+        let first: Value = serde_json::from_str(&run_seed(Some(&ws), &seed_path).unwrap()).unwrap();
+        assert_eq!(first["status"], "seeded");
+        assert_eq!(first["scopes_upserted"], 1);
+        assert_eq!(first["intents_upserted"], 1);
+        assert_eq!(first["events_replayed"], 2);
+        assert_eq!(first["events_retained"], 2);
+
+        let graph =
+            load_project_graph_bin(&ws.join(".symbiote").join("project_graph.bin")).unwrap();
+        assert_eq!(graph.arena_scope, ArenaScope::Project);
+        assert_eq!(graph.scopes.len(), 1);
+        assert_eq!(graph.intents.len(), 1);
+        assert!(matches!(
+            graph.intents[0].lifecycle_state,
+            IntentLifecycleState::Candidate {
+                mention_count: 2,
+                ..
+            }
+        ));
+        assert_eq!(graph.trajectory_history.len(), 2);
+        assert_eq!(graph.trajectory_history[0].session_id, "seed:01_t01");
+        assert_eq!(graph.trajectory_history[1].session_id, "seed:01_t02");
+        assert_eq!(graph.trajectory_history[0].leaf_churn, 0.0);
+        assert_eq!(graph.trajectory_history[0].boundary_churn, 0.0);
+        assert!((graph.trajectory_history[0].session_eta - 0.50).abs() < 1e-5);
+
+        // Re-running is idempotent: no duplicate scopes, intents, or deltas.
+        let second: Value =
+            serde_json::from_str(&run_seed(Some(&ws), &seed_path).unwrap()).unwrap();
+        assert_eq!(second["scopes_upserted"], 0);
+        assert_eq!(second["intents_upserted"], 0);
+        assert_eq!(second["events_replayed"], 0);
+        assert_eq!(second["events_retained"], 2);
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn worktree_resolves_shared_symbiote_dir_and_parent_repo_arena_id() {
+        let root = temp_ws("worktree_shared");
+        let main_repo = root.join("my_repo");
+        let git_wt_admin = main_repo.join(".git").join("worktrees").join("feat_branch");
+        let wt_dir = root.join("my_repo.worktrees").join("feat_branch");
+        fs::create_dir_all(&git_wt_admin).unwrap();
+        fs::create_dir_all(&wt_dir).unwrap();
+        fs::write(
+            wt_dir.join(".git"),
+            format!("gitdir: {}\n", git_wt_admin.display()),
+        )
+        .unwrap();
+
+        let resolved = resolve_symbiote_root(&wt_dir);
+        assert_eq!(resolved, main_repo);
+        assert_eq!(default_arena_id(&wt_dir), "my_repo");
+
+        let (graph_path, lens_path) = graph_paths(&wt_dir);
+        assert_eq!(
+            graph_path,
+            main_repo.join(".symbiote").join("project_graph.bin")
+        );
+        assert_eq!(
+            lens_path,
+            main_repo.join(".symbiote").join("active_lens.md")
+        );
+
+        let out = run_init(
+            Some(&wt_dir),
+            ArenaScope::Session,
+            Some("my_repo"),
+            Some("sess_wt"),
+            20.0,
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            PathBuf::from(parsed["graph_path"].as_str().unwrap()),
+            main_repo
+                .join(".symbiote")
+                .join("sessions")
+                .join("sess_wt.bin")
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

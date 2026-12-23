@@ -53,6 +53,20 @@ symbioted recover-locks --workspace .
 
 ---
 
+## 4. Operator Control Plane (`serve-ipc` + `tui`) & `githubnext/projections`
+
+- **Ring 1 (Advisory):** MCP tools (`symbiote_*`) and `.symbiote/active_lens.md`.
+- **Ring 2 & 3 (Authoritative):** `$PATH` shims (`symbioted shim`) and passive FS watcher + `.symbiote/permission_lease.json` OS read-only locks.
+- **Start the local IPC daemon & TUI:**
+  ```powershell
+  symbioted serve-ipc --workspace .
+  symbioted tui --workspace .          # add --quiet for 0-motion mode
+  ```
+  Keybinds: `[t]` multi-session theory coalescing tab, `[c]` end-of-session receipt modal, `[m]` toggle quiet mode, `[p]` open external `githubnext/projections` comparison viewer (pinned CLI version `0.1.0`; gracefully falls back offline when `.projections/` artifacts are absent).
+
+
+---
+
 ## 2. Linux (Ubuntu / Debian & Fedora / Arch)
 
 ### Prerequisites
@@ -103,6 +117,20 @@ symbioted recover-locks --workspace .
 
 ---
 
+## 4. Operator Control Plane (`serve-ipc` + `tui`) & `githubnext/projections`
+
+- **Ring 1 (Advisory):** MCP tools (`symbiote_*`) and `.symbiote/active_lens.md`.
+- **Ring 2 & 3 (Authoritative):** `$PATH` shims (`symbioted shim`) and passive FS watcher + `.symbiote/permission_lease.json` OS read-only locks.
+- **Start the local IPC daemon & TUI:**
+  ```powershell
+  symbioted serve-ipc --workspace .
+  symbioted tui --workspace .          # add --quiet for 0-motion mode
+  ```
+  Keybinds: `[t]` multi-session theory coalescing tab, `[c]` end-of-session receipt modal, `[m]` toggle quiet mode, `[p]` open external `githubnext/projections` comparison viewer (pinned CLI version `0.1.0`; gracefully falls back offline when `.projections/` artifacts are absent).
+
+
+---
+
 ## 3. macOS (Apple Silicon & Intel)
 
 ### Prerequisites
@@ -140,3 +168,17 @@ symbioted inspect --workspace .
 symbioted mcp-stdio --workspace .
 symbioted recover-locks --workspace .
 ```
+
+---
+
+## 4. Operator Control Plane (`serve-ipc` + `tui`) & `githubnext/projections`
+
+- **Ring 1 (Advisory):** MCP tools (`symbiote_*`) and `.symbiote/active_lens.md`.
+- **Ring 2 & 3 (Authoritative):** `$PATH` shims (`symbioted shim`) and passive FS watcher + `.symbiote/permission_lease.json` OS read-only locks.
+- **Start the local IPC daemon & TUI:**
+  ```powershell
+  symbioted serve-ipc --workspace .
+  symbioted tui --workspace .          # add --quiet for 0-motion mode
+  ```
+  Keybinds: `[t]` multi-session theory coalescing tab, `[c]` end-of-session receipt modal, `[m]` toggle quiet mode, `[p]` open external `githubnext/projections` comparison viewer (pinned CLI version `0.1.0`; gracefully falls back offline when `.projections/` artifacts are absent).
+

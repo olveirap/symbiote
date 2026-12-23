@@ -131,6 +131,8 @@ pub struct FederatedAlignmentReport {
     pub drift_warnings: Vec<CrossProjectDriftWarning>,
     #[serde(default)]
     pub environment_bottleneck: Option<BottleneckSlice>,
+    #[serde(default)]
+    pub ripple_queue: Vec<symbiote_core::BoundaryRippleItem>,
 }
 
 impl Default for FederatedAlignmentReport {
@@ -146,6 +148,7 @@ impl Default for FederatedAlignmentReport {
             layer_summaries: Vec::new(),
             drift_warnings: Vec::new(),
             environment_bottleneck: None,
+            ripple_queue: Vec::new(),
         }
     }
 }
@@ -188,6 +191,49 @@ impl FederatedConsensusEngine {
             ),
             last_ingested_project_hashes: BTreeMap::new(),
         }
+    }
+
+    /// Merges `SessionTrajectoryDelta` entries from mounted `Session` arenas into their parent
+    /// `Repository` arenas and emits provisional `ThesisNode` coalescing candidates.
+    pub fn coalesce_mounted_sessions(
+        &mut self,
+        now_utc: u64,
+    ) -> Vec<symbiote_core::ThesisCoalescingCandidate> {
+        let session_deltas: Vec<(String, Vec<symbiote_core::SessionTrajectoryDelta>)> = self
+            .arenas
+            .values()
+            .filter(|a| a.scope == ArenaScope::Session)
+            .filter_map(|a| {
+                let parent_id = a.parent_id.clone()?;
+                Some((parent_id, a.graph.trajectory_history.clone()))
+            })
+            .collect();
+
+        let mut repo_ids = Vec::new();
+        for (parent_id, deltas) in session_deltas {
+            if let Some(repo) = self.arenas.get_mut(&parent_id) {
+                for delta in deltas {
+                    let already_present = repo.graph.trajectory_history.iter().any(|existing| {
+                        existing.session_id == delta.session_id
+                            && existing.timestamp_utc == delta.timestamp_utc
+                    });
+                    if !already_present {
+                        repo.graph.record_session_delta(delta);
+                    }
+                }
+                if !repo_ids.contains(&parent_id) {
+                    repo_ids.push(parent_id);
+                }
+            }
+        }
+
+        let mut candidates = Vec::new();
+        for repo_id in repo_ids {
+            if let Some(repo) = self.arenas.get_mut(&repo_id) {
+                candidates.extend(repo.graph.coalesce_provisional_theses(now_utc));
+            }
+        }
+        candidates
     }
 
     /// Returns the total number of explicitly mounted arenas across `Session`, `Repository`, and `Project`.
@@ -571,7 +617,9 @@ impl FederatedConsensusEngine {
                             slice,
                         ));
                     }
-                    layer_summaries.push(parent_summary);
+                    if parent_scope != ArenaScope::Project {
+                        layer_summaries.push(parent_summary);
+                    }
 
                     let grand_parent = if parent_scope == ArenaScope::Repository {
                         Some("default_project".to_string())
@@ -726,6 +774,7 @@ impl FederatedConsensusEngine {
             layer_summaries,
             drift_warnings,
             environment_bottleneck,
+            ripple_queue: self.work_environment.compute_boundary_ripple_queue(),
         }
     }
 
@@ -984,6 +1033,7 @@ mod tests {
             leaf_churn: 60.0,
             verification_outcome: InvariantStatus::UnverifiedChurn,
             session_eta: 0.30,
+            ..Default::default()
         });
 
         let repo = IntentExecutionGraph::with_arena(

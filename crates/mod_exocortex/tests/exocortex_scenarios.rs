@@ -250,6 +250,9 @@ fn test_multi_session_oscillating_feature_conflict() {
                 linked_artifact_ids: vec!["artifact_session_rs".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.60,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
+                ..Default::default()
             }],
             upserted_intents: vec![
                 IntentNode {
@@ -305,6 +308,7 @@ fn test_multi_session_oscillating_feature_conflict() {
             leaf_churn: 2.0,
             verification_outcome: InvariantStatus::UnverifiedChurn,
             session_eta: 0.30,
+            ..Default::default()
         });
     }
 
@@ -403,6 +407,9 @@ fn test_multi_project_boundary_shockwave() {
                 linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.70,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
+                ..Default::default()
             }],
             upserted_artifacts: vec![
                 ArtifactNode {
@@ -461,6 +468,7 @@ fn test_multi_project_boundary_shockwave() {
         leaf_churn: 0.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.85,
+        ..Default::default()
     });
     graph.record_session_delta(SessionTrajectoryDelta {
         session_id: "web_regression".to_string(),
@@ -471,6 +479,7 @@ fn test_multi_project_boundary_shockwave() {
         leaf_churn: 5.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.15,
+        ..Default::default()
     });
     graph.record_session_delta(SessionTrajectoryDelta {
         session_id: "mobile_regression".to_string(),
@@ -481,6 +490,7 @@ fn test_multi_project_boundary_shockwave() {
         leaf_churn: 5.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.12,
+        ..Default::default()
     });
 
     let slice = graph
@@ -537,6 +547,9 @@ fn test_theory_crystallization_theta_growth() {
                 ],
                 contradiction_count: 0,
                 crystallization_score: 0.50,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
+                ..Default::default()
             }],
             upserted_intents: (1..=4)
                 .map(|idx| IntentNode {
@@ -600,6 +613,7 @@ fn test_theory_crystallization_theta_growth() {
             leaf_churn: 15.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.92,
+            ..Default::default()
         });
     }
 
@@ -647,6 +661,9 @@ fn test_standalone_mode_clean_execution() {
                 linked_artifact_ids: vec!["art_ipc_ts".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.60,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
+                ..Default::default()
             }],
             upserted_artifacts: vec![ArtifactNode {
                 artifact_id: "art_ipc_ts".to_string(),
@@ -767,6 +784,9 @@ fn test_read_only_mcp_record_delta_flushes_into_graph_c() {
                 linked_artifact_ids: vec!["art_worker_rs".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.60,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
+                ..Default::default()
             }],
             upserted_artifacts: vec![ArtifactNode {
                 artifact_id: "art_worker_rs".to_string(),
@@ -844,6 +864,9 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
                 linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.70,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
+                ..Default::default()
             }],
             upserted_artifacts: vec![ArtifactNode {
                 artifact_id: "art_shared_token_schema".to_string(),
@@ -866,6 +889,7 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
         leaf_churn: 0.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.85,
+        ..Default::default()
     });
 
     let mut web_graph = IntentExecutionGraph::with_arena(
@@ -911,6 +935,7 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
         leaf_churn: 5.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.15,
+        ..Default::default()
     });
 
     let mut mobile_graph = IntentExecutionGraph::with_arena(
@@ -956,6 +981,7 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
         leaf_churn: 5.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.12,
+        ..Default::default()
     });
 
     let mut engine = FederatedConsensusEngine::new();
@@ -1173,6 +1199,7 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
         leaf_churn: 65.0,
         verification_outcome: InvariantStatus::UnverifiedChurn,
         session_eta: 0.25,
+        ..Default::default()
     });
 
     let mut docs_repo = IntentExecutionGraph::with_arena(
@@ -1196,6 +1223,9 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
                 linked_artifact_ids: vec!["art_infra_spec".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.50,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
+                ..Default::default()
             }],
             upserted_intents: vec![IntentNode {
                 intent_id: "intent_infra_audit".to_string(),
@@ -1227,6 +1257,7 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
         leaf_churn: 10.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.88,
+        ..Default::default()
     });
 
     let mut api_repo_2 = api_repo.clone();
@@ -1239,6 +1270,7 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
         leaf_churn: 60.0,
         verification_outcome: InvariantStatus::UnverifiedChurn,
         session_eta: 0.22,
+        ..Default::default()
     });
 
     let mut env_graph = IntentExecutionGraph::with_arena(

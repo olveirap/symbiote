@@ -94,8 +94,11 @@ Initialize Symbiote inside your workspace (optional — `symbioted` also initial
 
 ```powershell
 symbioted init --workspace . --scope repository
+symbioted seed --workspace . --source seed_timeline.json
 symbioted inspect --workspace .
 ```
+
+> **Git worktrees:** `symbioted` automatically resolves Git worktrees (via the `.git` file `gitdir:` / `commondir`) back to the parent repository's `.symbiote/` directory so there is one shared state per repo. For tools that read `.symbiote/active_lens.md` directly inside a worktree, link `<worktree>/.symbiote` to `<main_repo>/.symbiote` (e.g., `New-Item -ItemType Junction` on Windows or `ln -s` on Linux/macOS). Concurrent agents should write to isolated L0 session graphs (`.symbiote/sessions/<id>.bin`) and reconcile into the L1 repository graph when a session ends.
 
 ---
 
@@ -235,6 +238,21 @@ If an upstream `BoundaryContract` change in `repo_auth` breaks downstream contra
 | `symbioted mcp-stdio [--workspace <path>]` | Start the line-delimited JSON-RPC 2.0 MCP server over stdin/stdout. |
 | `symbioted hook <session-start\|pre-invocation\|pre-tool-use\|post-tool-use> [--workspace <path>]` | Execute harness lifecycle hook evaluation over stdin/stdout JSON. |
 | `symbioted recover-locks [--workspace <path>]` | Restore write permissions on any implementation files listed in `.symbiote/permission_lease.json` after a crash. |
+| `symbioted feedback [--workspace <path>] [--title <text>] [--summary <text>] [--error <text>] [--repo <owner/name>] [--dry-run] [--yes]` | Build a sanitized GitHub issue preview (paths, usernames, emails, secrets, and graph identifiers stripped) and open it via `gh` only after approval. |
+
+---
+
+## Session Benchmarks
+
+To validate Symbiote's epistemic metric claims against realistic session replay traces (`benches/fixtures/sessions/`):
+
+```powershell
+# Run as an integration test (fails if any metric claim regresses)
+cargo test --test session_benchmarks -- --nocapture
+
+# Print the full Markdown scorecard
+cargo bench --bench session_benchmarks
+```
 
 ---
 

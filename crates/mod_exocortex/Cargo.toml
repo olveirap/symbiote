@@ -18,3 +18,5 @@ crc32fast = "1.5.5"
 png = "0.18.1"
 qrcode = { version = "0.14.1", default-features = false }
 notify = { version = "6", default-features = false, features = ["macos_fsevent"] }
+symbiote_semantic_provider = { version = "0.1.0", path = "../symbiote_semantic_provider" }
+interprocess = "2.4.11"

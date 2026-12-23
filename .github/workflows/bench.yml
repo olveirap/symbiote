@@ -21,3 +21,5 @@ jobs:
         run: cargo build --release -p symbioted
       - name: Run Exocortex precision/recall, latency, and RSS benchmarks
         run: cargo bench --bench exocortex_bench
+      - name: Run realistic session replay metric benchmarks
+        run: cargo bench --bench session_benchmarks
