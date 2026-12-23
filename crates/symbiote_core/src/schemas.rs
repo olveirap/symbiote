@@ -465,6 +465,51 @@ pub struct ProjectScopeNode {
     pub upstream_contract_dependencies: Vec<String>,
 }
 
+/// Hierarchical scope tier for a [`ThesisNode`] baseline invariant.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
+pub enum BaselineScope {
+    /// Company-wide engineering contract or policy invariant.
+    Company,
+    /// Repository or project-level architectural baseline.
+    Project,
+    /// Component or module-level invariant.
+    #[default]
+    Component,
+    /// Local session-scoped working hypothesis.
+    Session,
+}
+
+/// Severity classification of baseline alignment drift against inherited invariants.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
+pub enum BaselineViolationLevel {
+    /// No violation detected; delta aligns with baseline.
+    #[default]
+    None,
+    /// Local variance within a component or session scope.
+    LocalVariance,
+    /// Mutation conflicts with a `BaselineScope::Company` thesis invariant.
+    CompanyViolation,
+    /// Mutation triggers an upstream contract ripple across scopes.
+    UpstreamRipple,
+}
+
+/// Disposable latent projection alignment energy computed outside canonical graph state.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AlignmentEnergy {
+    pub node_id: String,
+    pub model_version: String,
+    /// Alignment to pinned Repo + Company baseline in [0.0, 1.0].
+    pub alignment_score: f32,
+    /// Structural stability in [0.0, 1.0] (0.0 = boundary/contract mutation, 1.0 = internal leaf edit).
+    pub boundary_stability: f32,
+    pub drift_vector_label: String,
+    pub violation_level: BaselineViolationLevel,
+}
+
 /// Layer 4 of Intent-Execution Graph $C$: Shared component theory or behavioral invariant (`mod-06-exocortex-manifold`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ThesisNode {
@@ -479,6 +524,10 @@ pub struct ThesisNode {
     pub contradiction_count: u32,
     #[serde(default = "default_initial_theta")]
     pub crystallization_score: f32,
+    #[serde(default)]
+    pub baseline_scope: BaselineScope,
+    #[serde(default)]
+    pub inherits_from_thesis_id: Option<String>,
 }
 
 impl Default for ThesisNode {
@@ -491,6 +540,8 @@ impl Default for ThesisNode {
             linked_artifact_ids: Vec::new(),
             contradiction_count: 0,
             crystallization_score: default_initial_theta(),
+            baseline_scope: BaselineScope::default(),
+            inherits_from_thesis_id: None,
         }
     }
 }
@@ -2441,6 +2492,8 @@ impl IntentExecutionGraph {
                 ],
                 contradiction_count: t.contradiction_count,
                 crystallization_score: t.crystallization_score.clamp(0.0, 1.0),
+                baseline_scope: BaselineScope::Project,
+                inherits_from_thesis_id: None,
             })
             .collect();
 

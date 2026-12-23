@@ -1,4 +1,5 @@
 mod feedback;
+mod theory_views;
 
 use mod_exocortex::{
     commit_graph_delta, execute_shim, install_path_shims, load_project_graph_bin,

@@ -501,6 +501,8 @@ mod tests {
                     linked_artifact_ids: vec!["art_1".to_string()],
                     contradiction_count: 0,
                     crystallization_score: 0.72,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                 }],
                 upserted_artifacts: vec![ArtifactNode {
                     artifact_id: "art_1".to_string(),

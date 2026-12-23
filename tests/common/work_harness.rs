@@ -248,6 +248,8 @@ impl WorkScenarioHarness {
                         .collect(),
                     contradiction_count: 0,
                     crystallization_score: initial_theta,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                 }],
                 ..Default::default()
             },
