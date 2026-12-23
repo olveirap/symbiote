@@ -27,6 +27,7 @@ use uuid::Uuid;
 pub mod channels;
 pub mod extractors;
 pub mod plugins;
+pub mod projections;
 
 pub use channels::{
     BurstCoalescer, FreeformNoteChannel, IdempotencyLruCache, IngestionChannel, PassiveIpcChannel,
@@ -36,9 +37,11 @@ pub use channels::{
 pub use extractors::{
     BatchExtractionOutput, CommittedClaimRecord, DailyClaimLedger, EnvelopeParts,
     ExtractedEntryKind, ExtractedNoteEntry, NoteBatchReconciler, NoteReconciliationReport,
-    ProofVerificationResult, ProofVerifier, ReconciliationOutcome, DEFAULT_PROOF_MAX_AGE_SECS,
+    ProofVerificationResult, ProofVerifier, ReconciliationOutcome, SessionEventCoalescer,
+    DEFAULT_PROOF_MAX_AGE_SECS,
 };
 pub use plugins::*;
+pub use projections::*;
 
 pub const MAX_DIFF_MAGNITUDE: f64 = 1000.0;
 pub const MAX_TIMER_MINUTES: f64 = 240.0;

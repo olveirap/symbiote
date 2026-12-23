@@ -310,6 +310,7 @@ pub fn execute_shim(
             leaf_churn: 0.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.95,
+            ..Default::default()
         });
         save_project_graph_bin(&graph, &graph_path)?;
         unlocked_files = recover_or_release_all_locks(workspace_root)?;

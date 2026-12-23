@@ -17,7 +17,9 @@ pub mod federation;
 pub mod fs_locks;
 pub mod host;
 pub mod interposer;
+pub mod ipc;
 pub mod kernel;
+pub mod projections_bridge;
 pub mod visual_codec;
 
 pub use continuity_bridge::SessionContinuityBridge;
@@ -33,11 +35,13 @@ pub use interposer::{
     execute_shim, install_path_shims, EnvInterposer, PassiveFsWatcher, ShimExecutionResult,
     EXOCORTEX_GATE_PREFIX, SHIM_VETO_EXIT_CODE,
 };
+pub use ipc::*;
 pub use kernel::{
     ActionKind, ActionVerdict, ActorActionProposal, ClearanceGate, ExocortexConfig,
     ExocortexDirective, ExocortexKernel, HaltReason, OperatingMode, PacingEnvelope,
     SymbioteLeaseView,
 };
+pub use projections_bridge::{ingest_projection_report_into_graph, ProjectionIngestOutcome};
 pub use visual_codec::{
     VisualContinuityCodec, CALIBRATION_BADGE_GRID_DIM, CALIBRATION_BADGE_PNG_DIM,
     CONTINUITY_BASE64URL_LEN, CONTINUITY_URI_PREFIX,

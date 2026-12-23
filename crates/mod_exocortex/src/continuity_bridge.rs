@@ -501,6 +501,7 @@ mod tests {
                     linked_artifact_ids: vec!["art_1".to_string()],
                     contradiction_count: 0,
                     crystallization_score: 0.72,
+                    ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
                     artifact_id: "art_1".to_string(),
@@ -530,6 +531,7 @@ mod tests {
             leaf_churn: 10.0,
             verification_outcome: InvariantStatus::Verified,
             session_eta: 0.88,
+            ..Default::default()
         });
         graph
     }

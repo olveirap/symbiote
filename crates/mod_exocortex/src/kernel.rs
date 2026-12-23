@@ -915,6 +915,7 @@ mod tests {
             linked_artifact_ids: vec!["art_boundary".into()],
             contradiction_count: 0,
             crystallization_score: 0.5,
+            ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {
             artifact_id: "art_boundary".into(),
@@ -936,6 +937,7 @@ mod tests {
                 leaf_churn: 0.0,
                 verification_outcome: InvariantStatus::UnverifiedChurn,
                 session_eta: 0.3,
+                ..Default::default()
             });
         }
 

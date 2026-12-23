@@ -59,6 +59,7 @@ fn recursive_four_layer_federation_distills_session_repo_project_environment() {
         leaf_churn: 24.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.85,
+        ..Default::default()
     });
 
     let mut auth_repo = IntentExecutionGraph::with_arena(
@@ -85,6 +86,7 @@ fn recursive_four_layer_federation_distills_session_repo_project_environment() {
                 linked_artifact_ids: vec!["art_token_proto".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.72,
+                ..Default::default()
             }],
             upserted_artifacts: vec![
                 ArtifactNode {
@@ -115,6 +117,7 @@ fn recursive_four_layer_federation_distills_session_repo_project_environment() {
         leaf_churn: 0.0,
         verification_outcome: InvariantStatus::Verified,
         session_eta: 0.90,
+        ..Default::default()
     });
 
     let mut web_repo = IntentExecutionGraph::with_arena(
@@ -153,6 +156,7 @@ fn recursive_four_layer_federation_distills_session_repo_project_environment() {
         leaf_churn: 8.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.12,
+        ..Default::default()
     });
 
     let mut cli_repo = IntentExecutionGraph::with_arena(
@@ -191,6 +195,7 @@ fn recursive_four_layer_federation_distills_session_repo_project_environment() {
         leaf_churn: 6.0,
         verification_outcome: InvariantStatus::BrokenConstraint,
         session_eta: 0.14,
+        ..Default::default()
     });
 
     let project = IntentExecutionGraph::with_arena(
