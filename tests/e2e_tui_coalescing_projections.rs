@@ -24,7 +24,10 @@ fn e2e_ipc_snapshot_adjudication_and_receipt_flow() {
     let tmp = TempDir::new().unwrap();
     let ws = tmp.path().to_path_buf();
     #[cfg(unix)]
-    let endpoint = ws.join("symbioted_e2e.sock").to_string_lossy().to_string();
+    let endpoint = format!(
+        "/tmp/sb-e2e-{}.sock",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
     #[cfg(windows)]
     let endpoint = format!("symbiote-e2e-{}", uuid::Uuid::new_v4().simple());
 

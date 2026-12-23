@@ -806,7 +806,10 @@ mod tests {
         let ws = std::env::temp_dir().join(format!("symbiote_ipc_{}", Uuid::new_v4()));
         fs::create_dir_all(&ws).unwrap();
         #[cfg(unix)]
-        let endpoint = ws.join("test.sock").to_string_lossy().to_string();
+        let endpoint = format!(
+            "/tmp/sb-{}.sock",
+            &Uuid::new_v4().simple().to_string()[..12]
+        );
         #[cfg(windows)]
         let endpoint = format!("symbiote-ipc-test-{}", Uuid::new_v4().simple());
 
