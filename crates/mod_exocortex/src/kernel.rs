@@ -220,6 +220,36 @@ impl ExocortexKernel {
                 ChurnSignature::OscillatingConflict { .. }
                 | ChurnSignature::BoundaryShockwave { .. } => Some(s.churn_signature.clone()),
                 ChurnSignature::LeafRefinement | ChurnSignature::BlindDrift => None,
+            })
+            .or_else(|| {
+                let latest_delta = graph.trajectory_history.last()?;
+                let touched_refs: Vec<&str> = latest_delta
+                    .touched_artifact_ids
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                let violated_thesis =
+                    crate::theory_projection::find_violated_company_thesis(graph, &touched_refs)?;
+                let is_conflicting = matches!(
+                    latest_delta.verification_outcome,
+                    symbiote_core::InvariantStatus::BrokenConstraint
+                        | symbiote_core::InvariantStatus::UnverifiedChurn
+                ) || latest_delta.boundary_churn > 0.0;
+                if is_conflicting {
+                    let contested_artifact_id = latest_delta
+                        .touched_artifact_ids
+                        .iter()
+                        .find(|aid| violated_thesis.linked_artifact_ids.contains(aid))
+                        .cloned()
+                        .unwrap_or_else(|| violated_thesis.thesis_id.clone());
+                    Some(ChurnSignature::OscillatingConflict {
+                        conflicting_intent_a: violated_thesis.thesis_id,
+                        conflicting_intent_b: latest_delta.active_intent_id.clone(),
+                        contested_artifact_id,
+                    })
+                } else {
+                    None
+                }
             });
 
         let (clearance_gate, velocity_scalar, confirmation_threshold) =
@@ -915,6 +945,8 @@ mod tests {
             linked_artifact_ids: vec!["art_boundary".into()],
             contradiction_count: 0,
             crystallization_score: 0.5,
+            baseline_scope: Default::default(),
+            inherits_from_thesis_id: None,
             ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {

@@ -1,4 +1,5 @@
 mod feedback;
+mod theory_views;
 mod tui;
 
 use mod_exocortex::{

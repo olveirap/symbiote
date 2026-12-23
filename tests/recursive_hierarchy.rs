@@ -86,6 +86,8 @@ fn recursive_four_layer_federation_distills_session_repo_project_environment() {
                 linked_artifact_ids: vec!["art_token_proto".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.72,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_artifacts: vec![

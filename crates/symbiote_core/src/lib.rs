@@ -152,6 +152,8 @@ mod tests {
                     linked_artifact_ids: vec!["art_contract".into(), "art_leaf".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.50,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_artifacts: vec![
@@ -214,6 +216,8 @@ mod tests {
                     linked_artifact_ids: vec!["artifact_session_rs".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
@@ -366,6 +370,8 @@ mod tests {
                     linked_artifact_ids: vec!["artifact_session_rs".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
@@ -437,6 +443,8 @@ mod tests {
                     linked_artifact_ids: vec!["artifact_session_rs".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_artifacts: vec![ArtifactNode {
@@ -521,6 +529,8 @@ mod tests {
                     linked_artifact_ids: vec!["art_c".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.7,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_artifacts: vec![
@@ -689,6 +699,8 @@ mod tests {
                     linked_artifact_ids: vec!["art_contract".into(), "art_leaf".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.65,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_intents: vec![
@@ -808,6 +820,8 @@ mod tests {
                     ],
                     contradiction_count: 0,
                     crystallization_score: 0.70,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_artifacts: vec![
@@ -1016,6 +1030,8 @@ mod tests {
                     linked_artifact_ids: vec!["art_slo_cfg".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.50,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_intents: vec![IntentNode {
@@ -1211,6 +1227,8 @@ mod tests {
                     linked_artifact_ids: vec!["art_api_contract".into(), "art_cursor_impl".into()],
                     contradiction_count: 0,
                     crystallization_score: 0.60,
+                    baseline_scope: Default::default(),
+                    inherits_from_thesis_id: None,
                     ..Default::default()
                 }],
                 upserted_intents: vec![IntentNode {
