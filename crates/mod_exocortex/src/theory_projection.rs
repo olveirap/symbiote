@@ -230,13 +230,12 @@ pub fn project_agent_delta_with_profile(
     let coupling_penalty = (coupling_delta * 0.25).clamp(0.0, 0.25);
     let contract_penalty = (shared_contract_touches as f32 * 0.08).clamp(0.0, 0.24);
 
-    let alignment_score = (0.45 * delta.session_eta.clamp(0.0, 1.0)
-        + 0.35 * tau
-        + 0.20 * boundary_stability
-        - outcome_penalty
-        - coupling_penalty
-        - contract_penalty)
-        .clamp(0.0, 1.0);
+    let alignment_score =
+        (0.45 * delta.session_eta.clamp(0.0, 1.0) + 0.35 * tau + 0.20 * boundary_stability
+            - outcome_penalty
+            - coupling_penalty
+            - contract_penalty)
+            .clamp(0.0, 1.0);
 
     let is_conflicting_or_unverified = matches!(
         delta.verification_outcome,

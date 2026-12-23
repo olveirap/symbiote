@@ -945,8 +945,8 @@ mod tests {
             linked_artifact_ids: vec!["art_boundary".into()],
             contradiction_count: 0,
             crystallization_score: 0.5,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+            baseline_scope: Default::default(),
+            inherits_from_thesis_id: None,
             ..Default::default()
         });
         graph.artifacts.push(ArtifactNode {

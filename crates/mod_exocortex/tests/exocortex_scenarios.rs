@@ -250,8 +250,8 @@ fn test_multi_session_oscillating_feature_conflict() {
                 linked_artifact_ids: vec!["artifact_session_rs".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.60,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_intents: vec![
@@ -407,8 +407,8 @@ fn test_multi_project_boundary_shockwave() {
                 linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.70,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_artifacts: vec![
@@ -547,8 +547,8 @@ fn test_theory_crystallization_theta_growth() {
                 ],
                 contradiction_count: 0,
                 crystallization_score: 0.50,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_intents: (1..=4)
@@ -661,8 +661,8 @@ fn test_standalone_mode_clean_execution() {
                 linked_artifact_ids: vec!["art_ipc_ts".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.60,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_artifacts: vec![ArtifactNode {
@@ -784,8 +784,8 @@ fn test_read_only_mcp_record_delta_flushes_into_graph_c() {
                 linked_artifact_ids: vec!["art_worker_rs".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.60,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_artifacts: vec![ArtifactNode {
@@ -864,8 +864,8 @@ fn test_federated_consensus_engine_cross_project_drift_and_mcp_warnings() {
                 linked_artifact_ids: vec!["art_shared_token_schema".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.70,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_artifacts: vec![ArtifactNode {
@@ -1223,8 +1223,8 @@ fn test_project_rollup_into_work_environment_detects_cross_project_oscillation()
                 linked_artifact_ids: vec!["art_infra_spec".to_string()],
                 contradiction_count: 0,
                 crystallization_score: 0.50,
-                    baseline_scope: Default::default(),
-                    inherits_from_thesis_id: None,
+                baseline_scope: Default::default(),
+                inherits_from_thesis_id: None,
                 ..Default::default()
             }],
             upserted_intents: vec![IntentNode {

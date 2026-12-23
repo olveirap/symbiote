@@ -167,7 +167,10 @@ pub fn apply_tension_card_action(
             let forked_id = format!("{}::fork::{}", card.contested_scope, split_owner_intent_id);
             let forked_artifact = ArtifactNode {
                 artifact_id: forked_id.clone(),
-                label: format!("{} (fork for {})", card.contested_scope, split_owner_intent_id),
+                label: format!(
+                    "{} (fork for {})",
+                    card.contested_scope, split_owner_intent_id
+                ),
                 linked_intent_ids: vec![split_owner_intent_id],
                 ..Default::default()
             };
@@ -261,7 +264,10 @@ mod tests {
         )
         .expect("synthesize tension card");
 
-        assert_eq!(card.violation_level, BaselineViolationLevel::CompanyViolation);
+        assert_eq!(
+            card.violation_level,
+            BaselineViolationLevel::CompanyViolation
+        );
 
         // [1] Snap to Baseline
         let snap = apply_tension_card_action(

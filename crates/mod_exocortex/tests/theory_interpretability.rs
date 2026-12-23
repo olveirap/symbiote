@@ -60,8 +60,7 @@ fn test_sidecar_disposable_rebuild() {
     assert!(sidecar.contains_version("heuristic-v1"));
     assert_eq!(sidecar.cached_entries(), 1);
 
-    let rebuilt =
-        sidecar.clear_and_rebuild("heuristic-v2", &graph.theses, &deltas, 1_760_000_020);
+    let rebuilt = sidecar.clear_and_rebuild("heuristic-v2", &graph.theses, &deltas, 1_760_000_020);
     assert_eq!(rebuilt.len(), 1);
     assert_eq!(rebuilt[0].model_version, "heuristic-v2");
     assert!(!sidecar.contains_version("heuristic-v1"));
