@@ -673,18 +673,17 @@ impl WorkstationArenaDriver {
                         .unwrap_or(directive.timestamp_utc);
 
                     let (envelope, passed_sha256) = if passed {
-                        let Some(content_sha256) = arguments
-                            .get("content_sha256")
-                            .and_then(|v| v.as_str())
-                            .and_then(parse_hex_sha256)
-                        else {
-                            return McpResponse::ToolResult {
-                                is_error: true,
-                                content: serde_json::json!({
-                                    "error": "missing or invalid non-zero 64-hex content_sha256 receipt digest",
-                                    "verification_id": verification_id,
-                                }),
-                            };
+                        let content_sha256 = match resolve_receipt_digest(&arguments) {
+                            Ok(Some(digest)) => digest,
+                            Ok(None) | Err(_) => {
+                                return McpResponse::ToolResult {
+                                    is_error: true,
+                                    content: serde_json::json!({
+                                        "error": "missing or invalid receipt proof: provide non-zero 64-hex content_sha256 or non-empty artifact_bytes_utf8 (hashed server-side with SHA-256)",
+                                        "verification_id": verification_id,
+                                    }),
+                                };
+                            }
                         };
                         let mut metadata = BTreeMap::new();
                         metadata.insert("verification_id".to_string(), verification_id.clone());
@@ -875,26 +874,23 @@ impl WorkstationArenaDriver {
             },
         };
 
-        let receipt_digest = match arguments.get("content_sha256").and_then(|v| v.as_str()) {
-            Some(raw) => match parse_hex_sha256(raw) {
-                Some(digest) => Some(digest),
-                None => {
-                    return McpResponse::ToolResult {
-                        is_error: true,
-                        content: serde_json::json!({
-                            "error": "invalid non-zero 64-hex content_sha256 receipt digest",
-                            "session_id": session_id,
-                        }),
-                    };
-                }
-            },
-            None => None,
+        let receipt_digest = match resolve_receipt_digest(arguments) {
+            Ok(digest) => digest,
+            Err(msg) => {
+                return McpResponse::ToolResult {
+                    is_error: true,
+                    content: serde_json::json!({
+                        "error": msg,
+                        "session_id": session_id,
+                    }),
+                };
+            }
         };
         if verification_outcome == InvariantStatus::Verified && receipt_digest.is_none() {
             return McpResponse::ToolResult {
                 is_error: true,
                 content: serde_json::json!({
-                    "error": "missing or invalid non-zero 64-hex content_sha256 receipt digest for Verified session delta",
+                    "error": "missing receipt proof for Verified session delta: provide non-zero 64-hex content_sha256 or non-empty artifact_bytes_utf8 (hashed server-side with SHA-256)",
                     "session_id": session_id,
                 }),
             };
@@ -1397,7 +1393,14 @@ fn tool_definitions_json() -> serde_json::Value {
                     "verification_outcome": { "type": "string", "enum": ["Verified", "UnverifiedChurn", "BrokenConstraint"] },
                     "passed": { "type": "boolean" },
                     "verification_id": { "type": "string" },
-                    "content_sha256": { "type": "string" },
+                    "content_sha256": {
+                        "type": "string",
+                        "description": "Non-zero 64-hex SHA-256 receipt digest. Required when verification_outcome is Verified unless artifact_bytes_utf8 is provided."
+                    },
+                    "artifact_bytes_utf8": {
+                        "type": "string",
+                        "description": "Raw test or command output (UTF-8). When content_sha256 is omitted, Symbiote computes the SHA-256 digest server-side."
+                    },
                     "timestamp_utc": { "type": "integer" }
                 },
                 "required": ["active_intent_id"]
@@ -1411,7 +1414,14 @@ fn tool_definitions_json() -> serde_json::Value {
                 "properties": {
                     "verification_id": { "type": "string" },
                     "passed": { "type": "boolean" },
-                    "content_sha256": { "type": "string" },
+                    "content_sha256": {
+                        "type": "string",
+                        "description": "Non-zero 64-hex SHA-256 receipt digest. Required when passed is true unless artifact_bytes_utf8 is provided."
+                    },
+                    "artifact_bytes_utf8": {
+                        "type": "string",
+                        "description": "Raw test or command output (UTF-8). When content_sha256 is omitted, Symbiote computes the SHA-256 digest server-side."
+                    },
                     "now_utc": { "type": "integer" }
                 },
                 "required": ["verification_id", "passed"]
@@ -1755,6 +1765,27 @@ fn build_component_theory_payload(
     })
 }
 
+fn resolve_receipt_digest(arguments: &serde_json::Value) -> Result<Option<[u8; 32]>, &'static str> {
+    if let Some(raw_sha) = arguments.get("content_sha256") {
+        let Some(hex) = raw_sha.as_str() else {
+            return Err("invalid non-zero 64-hex content_sha256 receipt digest");
+        };
+        return parse_hex_sha256(hex)
+            .map(Some)
+            .ok_or("invalid non-zero 64-hex content_sha256 receipt digest");
+    }
+    if let Some(raw_artifact) = arguments.get("artifact_bytes_utf8") {
+        let Some(text) = raw_artifact.as_str() else {
+            return Err("artifact_bytes_utf8 must be a non-empty string");
+        };
+        if text.trim().is_empty() {
+            return Err("artifact_bytes_utf8 must be a non-empty string");
+        }
+        return Ok(Some(mod_sensory_ingest::sha256_bytes(text.as_bytes())));
+    }
+    Ok(None)
+}
+
 fn parse_hex_sha256(hex: &str) -> Option<[u8; 32]> {
     let trimmed = hex.trim().strip_prefix("0x").unwrap_or(hex.trim());
     if trimmed.len() != 64 {
@@ -2090,6 +2121,126 @@ mod tests {
             "Verified session delta without content_sha256 must fail closed"
         );
         assert!(driver.drain_ingest_envelopes(1_015).is_empty());
+    }
+
+    #[test]
+    fn mcp_receipt_tools_hash_artifact_bytes_utf8_and_advertise_schema() {
+        let mut graph = IntentExecutionGraph::new(50.0);
+        let mut driver = WorkstationArenaDriver::in_memory();
+        let directive =
+            ExocortexKernel::new(Default::default()).compute_directive(1_000, &graph, 0.5, None);
+
+        // Tool schemas must document content_sha256 and advertise artifact_bytes_utf8
+        let tools = tool_definitions_json();
+        for tool_name in [
+            "symbiote_record_verification",
+            "symbiote_record_session_delta",
+        ] {
+            let tool = tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == tool_name)
+                .expect("tool should exist in schema");
+            let props = &tool["inputSchema"]["properties"];
+            assert!(
+                props["content_sha256"]["description"]
+                    .as_str()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false),
+                "{tool_name} should describe content_sha256"
+            );
+            assert!(
+                props["artifact_bytes_utf8"]["description"]
+                    .as_str()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false),
+                "{tool_name} should describe artifact_bytes_utf8"
+            );
+        }
+
+        // Empty/whitespace artifact_bytes_utf8 must be rejected
+        let empty_raw = driver.handle_mcp_request(
+            McpRequest::CallTool {
+                name: "symbiote_record_verification".to_string(),
+                arguments: serde_json::json!({
+                    "verification_id": "ver_raw_output",
+                    "passed": true,
+                    "artifact_bytes_utf8": "   \n  ",
+                    "now_utc": 1_001
+                }),
+            },
+            &directive,
+            &graph,
+        );
+        assert!(matches!(
+            empty_raw,
+            McpResponse::ToolResult { is_error: true, .. }
+        ));
+        assert!(driver.drain_ingest_envelopes(1_001).is_empty());
+
+        // Passing verification with raw command output computes SHA-256 server-side
+        let raw_output = "test result: ok. 12 passed; 0 failed;";
+        let expected_hash = mod_sensory_ingest::sha256_bytes(raw_output.as_bytes());
+        let ok_raw = driver.handle_mcp_request(
+            McpRequest::CallTool {
+                name: "symbiote_record_verification".to_string(),
+                arguments: serde_json::json!({
+                    "verification_id": "ver_raw_output",
+                    "passed": true,
+                    "artifact_bytes_utf8": raw_output,
+                    "now_utc": 1_002
+                }),
+            },
+            &directive,
+            &graph,
+        );
+        assert!(matches!(
+            ok_raw,
+            McpResponse::ToolResult {
+                is_error: false,
+                ..
+            }
+        ));
+        let ver_envs = driver.drain_ingest_envelopes(1_002);
+        assert_eq!(ver_envs.len(), 1);
+        match &ver_envs[0].payload {
+            EnvelopePayload::VerificationProofAttachment { content_sha256, .. } => {
+                assert_eq!(*content_sha256, expected_hash);
+            }
+            other => panic!("expected VerificationProofAttachment, got {other:?}"),
+        }
+
+        // Verified session delta with raw command output also hashes server-side
+        let delta_raw_req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "symbiote_record_session_delta",
+                "arguments": {
+                    "session_id": "sess_raw_receipt",
+                    "timestamp_utc": 1_003,
+                    "active_intent_id": "intent_raw",
+                    "touched_artifact_ids": ["art_raw"],
+                    "verification_outcome": "Verified",
+                    "artifact_bytes_utf8": raw_output,
+                    "session_eta": 0.91
+                }
+            }
+        })
+        .to_string();
+        let delta_reply: serde_json::Value =
+            serde_json::from_str(&driver.handle_json_rpc(&delta_raw_req, &directive, &mut graph))
+                .unwrap();
+        assert_eq!(delta_reply["result"]["isError"], false);
+        let delta_envs = driver.drain_ingest_envelopes(1_003);
+        assert_eq!(delta_envs.len(), 2);
+        assert!(delta_envs.iter().any(|e| matches!(
+            &e.payload,
+            EnvelopePayload::VerificationProofAttachment { content_sha256, .. }
+                if *content_sha256 == expected_hash
+        )));
     }
 
     #[test]

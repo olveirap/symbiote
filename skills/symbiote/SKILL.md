@@ -24,6 +24,7 @@ Each layer tracks **intents**, **scopes**, **theses** ($\Theta$ epistemic crysta
    - `RequireTheoryReconciliation`: **Stop.** Read `.symbiote/active_lens.md` and `symbiote_get_component_theory`, align with the user on which invariant wins (user/thesis drift, `OscillatingConflict`, or `BoundaryShockwave`), and update the theory via `symbiote_reconcile_thesis`.
 4. **Close the loop with evidence:**
    Call `symbiote_record_verification` whenever tests/checks run, and `symbiote_record_session_delta` at milestone boundaries with real `boundary_churn`, `leaf_churn`, and `session_eta`.
+   When recording a passing verification (`passed: true`) or `verification_outcome: "Verified"`, pass **either** a non-zero 64-hex SHA-256 digest in `content_sha256` **or** raw test/command output in `artifact_bytes_utf8` (Symbiote computes the SHA-256 digest server-side).
 
 ## Recovering from Drift or Thrashing
 
