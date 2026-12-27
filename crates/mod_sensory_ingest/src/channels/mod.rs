@@ -537,7 +537,7 @@ fn normalize_line_endings(input: &str) -> String {
     input.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+pub fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     let result = hasher.finalize();

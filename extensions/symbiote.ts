@@ -215,10 +215,21 @@ export const tools = [
       workspace: Type.Optional(Type.String({ description: "Workspace path (defaults to cwd)." })),
       verification_id: Type.String({ description: "Identifier of the verification check." }),
       passed: Type.Boolean({ description: "Whether the verification check passed." }),
-      command_output_digest: Type.Optional(Type.String({ description: "SHA-256 hex digest or short summary of command output." })),
+      content_sha256: Type.Optional(Type.String({ description: "Non-zero 64-hex SHA-256 receipt digest (required when passed is true unless artifact_bytes_utf8 is provided)." })),
+      artifact_bytes_utf8: Type.Optional(Type.String({ description: "Raw test/command output (UTF-8); Symbiote computes SHA-256 server-side when content_sha256 is omitted." })),
+      command_output_digest: Type.Optional(Type.String({ description: "Deprecated alias: SHA-256 hex digest (mapped to content_sha256) or raw output summary (mapped to artifact_bytes_utf8)." })),
     }),
-    execute: async ({ workspace, ...args }: { workspace?: string; [k: string]: unknown }) =>
-      bridgeForWorkspace(workspace).callTool("symbiote_record_verification", args),
+    execute: async ({ workspace, command_output_digest, ...args }: { workspace?: string; command_output_digest?: string; [k: string]: unknown }) => {
+      const payload = { ...args };
+      if (command_output_digest && !payload.content_sha256 && !payload.artifact_bytes_utf8) {
+        if (/^(0x)?[0-9a-fA-F]{64}$/.test(command_output_digest.trim())) {
+          payload.content_sha256 = command_output_digest.trim();
+        } else {
+          payload.artifact_bytes_utf8 = command_output_digest;
+        }
+      }
+      return bridgeForWorkspace(workspace).callTool("symbiote_record_verification", payload);
+    },
   },
   {
     name: "symbiote_get_component_theory",
@@ -246,10 +257,21 @@ export const tools = [
       verification_outcome: Type.String({ description: "Verified, UnverifiedChurn, or BrokenConstraint." })),
       session_eta: Type.Number({ description: "Convergence score in [0.0, 1.0]." })),
       verification_id: Type.Optional(Type.String()),
-      command_output_digest: Type.Optional(Type.String()),
+      content_sha256: Type.Optional(Type.String({ description: "Non-zero 64-hex SHA-256 receipt digest (required when verification_outcome is Verified unless artifact_bytes_utf8 is provided)." })),
+      artifact_bytes_utf8: Type.Optional(Type.String({ description: "Raw test/command output (UTF-8); Symbiote computes SHA-256 server-side when content_sha256 is omitted." })),
+      command_output_digest: Type.Optional(Type.String({ description: "Deprecated alias: SHA-256 hex digest (mapped to content_sha256) or raw output summary (mapped to artifact_bytes_utf8)." })),
     }),
-    execute: async ({ workspace, ...args }: { workspace?: string; [k: string]: unknown }) =>
-      bridgeForWorkspace(workspace).callTool("symbiote_record_session_delta", args),
+    execute: async ({ workspace, command_output_digest, ...args }: { workspace?: string; command_output_digest?: string; [k: string]: unknown }) => {
+      const payload = { ...args };
+      if (command_output_digest && !payload.content_sha256 && !payload.artifact_bytes_utf8) {
+        if (/^(0x)?[0-9a-fA-F]{64}$/.test(command_output_digest.trim())) {
+          payload.content_sha256 = command_output_digest.trim();
+        } else {
+          payload.artifact_bytes_utf8 = command_output_digest;
+        }
+      }
+      return bridgeForWorkspace(workspace).callTool("symbiote_record_session_delta", payload);
+    },
   },
   {
     name: "symbiote_reconcile_thesis",

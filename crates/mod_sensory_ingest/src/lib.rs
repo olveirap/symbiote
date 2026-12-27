@@ -30,8 +30,8 @@ pub mod plugins;
 pub mod projections;
 
 pub use channels::{
-    BurstCoalescer, FreeformNoteChannel, IdempotencyLruCache, IngestionChannel, PassiveIpcChannel,
-    ProofAttachmentChannel, ProofDropManifest, BURST_COALESCING_WINDOW_SECS,
+    sha256_bytes, BurstCoalescer, FreeformNoteChannel, IdempotencyLruCache, IngestionChannel,
+    PassiveIpcChannel, ProofAttachmentChannel, ProofDropManifest, BURST_COALESCING_WINDOW_SECS,
     IDEMPOTENCY_LRU_CAPACITY, MAX_BODY_BYTES,
 };
 pub use extractors::{
